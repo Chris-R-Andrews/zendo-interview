@@ -1,0 +1,270 @@
+# Root cause identifier — write-up
+
+## Summary
+
+A **Root cause analysis** screen that takes a device from "nearly full" to a
+one-sentence explanation an operator can act on. The sentence says when the load
+rose, which racks are outside their normal range, which tenants they belong to,
+and where they are in the power path and on the floor. For example:
+
+> Load increased 151.3 kW (44% → 94% of capacity) from 22:23 UTC. 7 racks above
+> their normal range account for +149.6 kW: Nimbus Systems, Hall B row AU. The
+> other 13 racks changed by +1.7 kW.
+
+Around that sentence, the screen shows:
+- a chart with the change marked on it
+- breakdowns by tenant and by the next level of the power tree
+- the racks themselves, which can also be shown on the floor plan
+
+The floor plan also shows live warnings: racks and cabinets above 80% of their
+rating, or above capacity.
+
+## How a user finds a root cause
+
+1. **Start from the alert.** Open the **Root cause analysis** tab. On the left,
+   **Devices above 80%** lists every PDU, UPS and the MSB that is above 80% now
+   or was at any minute in the last 24 h, hottest first. It refreshes every 30 s.
+   You can also start from any PDU, UPS or MSB in the floor plan or power path:
+   the details panel has a **Root cause analysis →** link.
+2. **Read the summary.** Select a device. The analysis compares the last
+   10 minutes with the hour before the load rose. The summary reports:
+   - when the load rose, in up to three separate steps
+   - by how much it rose
+   - how much of the rise comes from racks outside their own normal range, and
+     whose racks they are
+   If nothing stands out, it says so. Either "No significant load increase",
+   or a rise in which no rack is outside its normal range, which is ordinary
+   variation spread across many racks.
+3. **Check it on the chart.** The chart shades the baseline hour and the current
+   10 minutes, and marks each change point, the 80% line and capacity. Click any
+   point on the chart to re-run the analysis at that moment, for example the
+   peak of an incident that has already passed. **Return to live** goes back to
+   the present. The lookback is 3, 6, 12 or 24 h.
+4. **Narrow it down.** The **Contribution by tenant** and **Contribution by
+   PDU** (or UPS, or row) breakdowns show where the change landed. The racks table lists each abnormal rack with:
+   - its baseline and current load
+   - the change, and its share of the rise
+   - its load against its own rating
+   **Show all** includes the normal racks too.
+5. **See it on the floor.** **Show on floor plan →** opens the plan zoomed to
+   the abnormal racks, shown in red, with the analysed device's busways lit and
+   everything else dimmed. This shows at a glance whether the rise is in one row
+   or spread across a hall. The banner links back to the analysis.
+
+The device, time and lookback live in the URL
+(`#/analysis?device=…&at=…&lookback=…`), so an analysis can be shared or
+reloaded. All times on this screen are UTC.
+
+**Example incidents:** with the simulator running, `make scenarios` creates four
+repeatable incidents to try it on:
+
+| Scenario | Set-up | What the analysis finds |
+|---|---|---|
+| A | One tenant on a shared PDU | B-PDU-03 → Nimbus Systems, row AU, at the exact minute it started |
+| B | A 60-minute ramp across Hall C | One rise across 78 racks and 4 tenants. The UPS's knock-on alerts on C-PDU-01 and C-PDU-05 share its onset. |
+| C | Two overlapping increases under D-UPS-2 | Two steps, attributed to D-PDU-07 and D-PDU-08 |
+| D | Hall E, untouched (control) | No significant increase |
+
+## What I built
+
+**Backend** (FastAPI, following the existing routers → services → repositories
+layering):
+
+- `api/services/root_cause.py` is the analysis. It is pure functions with no
+  database access, so it can be unit-tested in isolation.
+  1. **Change detection** on the device's per-minute total. It looks for the
+     split that best separates a lower "before" from a higher "after" (a
+     CUSUM-style score). It walks the split back to where a ramp started, then
+     searches either side of it again (binary segmentation) to find up to three
+     steps. A step must be at least 3% of the device's capacity. Each split must
+     leave a full hour of baseline before it.
+  2. **Attribution.** Each rack's change is its mean over the current 10 minutes
+     minus its mean over the baseline hour. The racks' changes sum exactly to
+     the device's change, so nothing is left unexplained.
+  3. **Abnormal racks.** A rack is abnormal when its current load is above its
+     own normal range by more than 5% of its rating, and it also rose by more
+     than 5% of its rating. Its normal range tops out at the 99th percentile of
+     its 10-minute means over the 24 h before the change. This separates a genuine change
+     from the simulator's daily cycles and hourly batch jobs, which a "largest
+     rise" ranking mistakes for causes.
+  4. **Grouping and summary.** Racks are grouped by tenant and by the next level
+     down: UPS for the MSB, PDU for a UPS, row for a PDU. The summary is built
+     from those groups.
+- `GET /api/devices/{id}/root-cause?at=&lookback_hours=` runs the analysis.
+  `GET /api/datacenters/{id}/alerts` lists devices above 80% now or within the
+  window.
+- `GET /api/datacenters/{id}/live-loads` returns every device's load and
+  percentage of capacity now, rack PDUs included. The floor plan uses it for its
+  warnings.
+- **Performance:**
+  - A per-PDU, per-minute roll-up table (`feeder_minute_loads`) for history
+    above rack level.
+  - Rack readings loaded straight into numpy arrays.
+  - SQLite in WAL mode.
+  - Results: alerts 1.26 s → 0.17 s, MSB chart 0.31 s → 0.04 s, MSB analysis
+    2.75 s → 1.30 s. PDU and UPS analyses take 0.05–0.13 s.
+- `jobs/scenarios.py` and `make scenarios`: the repeatable incidents above. Each
+  spike is sized from live load, so they work at any time of day.
+
+**Frontend** (React, using the existing design tokens, so light and dark themes
+both work):
+- The Root cause analysis screen (`RootCauseScreen.tsx`, `AnalysisChart.tsx`).
+- The floor plan's analysis highlight and live warnings (`FloorPlan.tsx`).
+- The details panel's link into the analysis.
+
+**Tests:** the suite went from 71 to 110 tests, all passing:
+- unit tests of the analysis on synthetic data
+- one test using the simulator's own load model with a single-tenant spike
+- API tests against a seeded database
+- repository tests
+- roll-up consistency tests
+
+## Running it
+
+The README's steps work unchanged: `make install`, `make seed`,
+`make simulate`, `make run-api`, `make web`. Added:
+
+- `make scenarios` (with the simulator running) creates the four incidents. It
+  can be rerun after restarting the simulator.
+- No new dependencies. The roll-up table is created automatically when the API,
+  simulator or ingester starts, including in a database seeded before it
+  existed (about 1 s).
+
+## Decisions and trade-offs
+
+- **Infer the cause from readings.** The database holds no record of changes:
+  no deployments, tickets or work orders. The simulator's spikes exist only in
+  its memory. So "which change" means *when* the load moved and *on which
+  racks*, found from the data. I chose a statistical method I can explain line
+  by line over anything learned, because an operator has to trust the result
+  and I have to be able to walk through it.
+- **A rack is judged against its own normal range.** This was the most
+  important choice. The simulator adds daily cycles, and hourly batch jobs on
+  about a fifth of racks, so ranking racks by their rise flags noise. Comparing
+  each rack with its own history before the change finds the racks that
+  genuinely changed. A rise with no abnormal racks is then reported as ordinary
+  variation, which is a useful answer in its own right.
+- **Thresholds are fixed constants** (3% of capacity, 99th percentile plus 5% of
+  rating). I tuned them on the scenarios, each change driven by an observed
+  failure:
+  - onsets a few minutes off
+  - two steps merged into one
+  - a ramp split into three
+  - a small second step missed at 5% (hence 3%)
+  They are not validated on real telemetry (see Next steps).
+- **The summary reports kW, not percentages.** When other racks fall, the
+  abnormal racks can be "121% of the increase", which reads as an error. kW for
+  the abnormal racks plus kW for the rest always adds up and always reads
+  plainly.
+- **Its own screen, not a section of the details panel.** An investigation
+  needs room for a chart, two breakdowns and a table, and a URL that can be
+  shared.
+- **Operational language.** Labels use the terms an operations team uses:
+  root cause analysis, change point, baseline, normal range, above capacity.
+  Nothing conversational.
+- **24 h of history, any lookback.** Every rack's normal range uses 24 h of
+  data. Rises are searched for only in the lookback (default 6 h), so a rise
+  from yesterday doesn't hide today's.
+- **Scenarios before code.** I built the incidents first, so every stage was
+  checked against a known answer, in the database and in the browser, before
+  being trusted.
+- **Keeping the roll-up up to date, and changing provided code.** The roll-up
+  must follow every write, including the simulator's rewrites of past readings
+  when a spike starts in the past.
+  - SQLite triggers kept it exact whatever wrote the data. But at about 30 µs
+    per reading they made the simulator's startup backfill 4× slower (32 s to
+    142 s).
+  - Instead, `ingestion/store.py` (`ReadingStore`, used by both the simulator
+    and the ingester) refreshes the PDU-minutes each batch touched, in the same
+    transaction. That costs about 1 ms per minute of readings.
+  - The cost: readings written any other way need `rebuild_feeder_rollup`. This
+    is documented in the model, in `db/rollups.py` and in the README.
+  - It is the one place I changed the provided ingestion code, and I did it
+    deliberately.
+- **Live floor warnings are a cheap extension.** I measured first: live load
+  for all 1,061 devices takes about 40 ms. The warnings are hidden while an
+  analysis is highlighted, so its red racks can't be confused with "above
+  capacity".
+- **Left alone:** `pyproject.toml`. It lists `httpx2` rather than `httpx`, which
+  looked like a possible typosquat, so I checked it before installing. It is
+  genuine: published from `pydantic/httpx2` with attested provenance, and the
+  dependency Starlette's test client now prefers.
+
+## What I'd do next
+
+1. **Explain a device that is full without a recent rise.** Load that crept up
+   over days, or has always been high, gets "no significant increase". The
+   screen should then show who is using the capacity now: each tenant's share
+   of current load.
+2. **Compare tenants with their contracts.** `client_contracts` holds each
+   tenant's contracted power per hall. "Nimbus Systems is 40 kW over its
+   contracted 200 kW in Hall B" is a strong, actionable "why", and the data is
+   already there.
+3. **Record what changed, not just when.** Bringing in change records
+   (deployments, moves, work orders) and showing them on the chart would turn
+   "a rise at 22:23" into "the rise at 22:23 followed ticket X".
+4. **Analyse the MSB from its UPSs.** At the MSB the smallest detectable step
+   (3% of capacity) is 360 kW, so a single-hall incident never registers there,
+   and the analysis takes 1.3 s. Better: find the step in the roll-up's total,
+   attribute it to UPSs, then analyse only the UPS that rose.
+5. **Validate the thresholds on real telemetry.** They may need to be set per
+   site. Pin down ramp onsets more precisely too: a ramp is reported a few
+   minutes after it starts. Fitting a piecewise-linear model would locate the
+   knee.
+6. **Prepare for scale.** At much larger sites or longer windows: roll-ups at
+   coarser intervals, the before/after averages computed in SQL, and a
+   time-series store (for example TimescaleDB continuous aggregates) in place
+   of SQLite.
+7. **Frontend tests.** I checked the screens by hand in the browser; the repo
+   has no frontend test setup yet.
+8. **Small polish:** the existing busway colour is close to the warning amber,
+   and times are UTC only.
+
+## How I used AI tools
+
+I used **Claude Code** (desktop app, Claude Opus 5.5) throughout. It wrote most
+of the code; I directed the work, made the product decisions, and reviewed and
+checked each step before it was committed.
+
+- **How we worked.** Audit, plan, then one step at a time: repository queries,
+  analysis, endpoints, screen, floor plan, warnings, performance. Each step
+  ended with tests, a check against the live scenarios, and a commit. The AI
+  kept a running log of what was asked, what it did, what I decided and how it
+  was checked. This write-up is drawn from that log.
+- **Decisions I made or overrode:**
+  - a separate screen, where the AI had suggested the details panel
+  - professional language: I rejected its proposed heading "Why is it this
+    full?"
+  - floor-plan highlighting kept as a stretch goal, then built
+  - live warnings for racks as well as cabinets
+  - measure before optimising, and build only the three optimisations worth
+    their cost
+  - leave `pyproject.toml` alone but verify `httpx2` first
+  - progress measured rather than trusting the AI's time estimates, which ran
+    high
+- **How the output was checked, not just accepted:**
+  - Every analysis change was driven by running it against the live scenarios.
+    The first version had onsets a few minutes off, merged two steps and split
+    a ramp; all were found this way, not by the unit tests.
+  - Every UI change was checked in a browser. That caught:
+    - sideways scrolling
+    - a chart squeezed into 24 h
+    - "−0%" shares
+    - "Current load" shown for a past time
+    - a details sheet covering the floor plan
+  - Every optimisation was measured on a copy of the live database and checked
+    for identical results.
+- **Mistakes it made that review caught:**
+  - a repository method named "for datacenter" that ignored the datacenter
+  - a garbled timezone line
+  - a test whose assertions only ran under a condition
+  - a test fixture that inserted a timestamp in the wrong format
+  - running `npx` before dependencies were installed, which fetched tools
+    outside the lockfile; the lockfile change it caused was reverted
+- **Understanding it.** I can walk through and extend every part: the analysis
+  is a set of small pure functions with named constants, and the "Decisions"
+  above are the reasons behind them.
+
+## Time spent
+
+About **[X] hours**. <!-- TODO before submitting: fill in. The commits run from 21:37 (baseline) to 23:04, plus the audit and planning before the baseline, plus this write-up. -->

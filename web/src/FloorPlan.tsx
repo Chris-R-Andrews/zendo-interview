@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Busway, DatacenterFloor, FloorDevice, FloorSpace, SuiteFloor } from './api'
-import { fmtKw } from './format'
+import { fmtDeltaKw, fmtKw } from './format'
 
 // World units are metres. A rack's footprint is its width along the row and its
 // depth across it; in the rack's own frame the busway runs behind it, along +y.
@@ -15,14 +15,23 @@ const BUSWAY_OFFSET = 0.95 // rack centre to busway centreline
 const BUSWAY_OVERHANG = 0.6 // busway runs past the end racks by this much
 const SUITE_LABEL_OFFSET = 0.8 // suite name sits this far above its hall
 const PADDING = 1.0
+const FOCUS_PADDING = 6.0 // metres around highlighted racks when zooming to them
 
 export type FloorSelection = { kind: 'rack'; spaceId: number } | { kind: 'device'; deviceId: number }
+
+/** Racks to pick out, from a root cause analysis: each with its load change. The
+ * plan zooms to them and dims every rack that is neither one of them nor fed
+ * by the analysed device. */
+export interface FloorHighlight {
+  deviceId: number // the analysed device: lit like a selection
+  racks: Map<number, { changeKw: number }> // by rack id
+}
 
 type Placed = FloorSpace & { x: number; y: number }
 type ViewBox = { x: number; y: number; width: number; height: number }
 type Point = [number, number]
 type Hover = { left: number; top: number } & (
-  | { kind: 'space'; space: FloorSpace; suite: string }
+  | { kind: 'space'; space: FloorSpace; suite: string; changeKw: number | null }
   | { kind: 'busway'; busway: Busway; rackCount: number; feeder: string | null }
   | { kind: 'device'; device: FloorDevice }
 )
@@ -31,18 +40,22 @@ interface Props {
   floor: DatacenterFloor
   selection: FloorSelection | null
   onSelect: (selection: FloorSelection) => void
+  highlight?: FloorHighlight | null
 }
 
-export function FloorPlan({ floor, selection, onSelect }: Props) {
+export function FloorPlan({ floor, selection, onSelect, highlight = null }: Props) {
   const [hover, setHover] = useState<Hover | null>(null)
   const { suites, bounds } = useMemo(() => layout(floor), [floor])
-  const { view, zoomed, reset, svgRef, dragged } = useZoomPan(bounds)
+  const focus = useMemo(() => (highlight ? focusOn(floor, highlight, bounds) : null), [floor, highlight, bounds])
+  const { view, zoomed, reset, svgRef, dragged } = useZoomPan(bounds, focus)
 
   if (suites.every((s) => s.placed.length === 0)) return <p className="muted">No suite has placed spaces.</p>
 
   // A selected device lights up the cabinets it feeds (a UPS's PDUs), every
   // busway it or they feed, and every space on them.
-  const selectedDeviceId = selection?.kind === 'device' ? selection.deviceId : null
+  // Without a selection, an analysed device is lit the same way.
+  const selectedDeviceId =
+    selection?.kind === 'device' ? selection.deviceId : selection === null ? (highlight?.deviceId ?? null) : null
   const litDevices = new Set(
     selectedDeviceId === null
       ? []
@@ -123,13 +136,18 @@ export function FloorPlan({ floor, selection, onSelect }: Props) {
               const { width, depth } = FOOTPRINT[space.size] ?? FOOTPRINT.standard
               const occupied = space.rack_id !== null
               const classes = ['space', occupied ? 'occupied' : 'empty']
-              if (litSpaces.has(space.space_id)) classes.push('selected')
+              const change = space.rack_id !== null ? highlight?.racks.get(space.rack_id) : undefined
+              if (change) classes.push('contributor')
+              else if (litSpaces.has(space.space_id)) classes.push('selected')
+              else if (highlight) classes.push('dimmed')
               return (
                 <g
                   key={space.space_id}
                   transform={`translate(${space.x} ${space.y}) rotate(${space.rotation ?? 0})`}
                   onClick={() => occupied && onSelect({ kind: 'rack', spaceId: space.space_id })}
-                  onMouseMove={(event) => setHover({ kind: 'space', space, suite: suite.name, ...at(event) })}
+                  onMouseMove={(event) =>
+                    setHover({ kind: 'space', space, suite: suite.name, changeKw: change?.changeKw ?? null, ...at(event) })
+                  }
                 >
                   {occupied && (
                     <>
@@ -232,9 +250,41 @@ function layoutSuite(suite: SuiteFloor) {
   return { suite, placed, busways, rowLabels }
 }
 
-/** Wheel zooms about the cursor and dragging pans, both kept inside `bounds`. */
-function useZoomPan(bounds: ViewBox) {
-  const [view, setView] = useState(bounds)
+/** A view of the highlighted racks, with some floor around them, in the
+ * building's aspect ratio. Null when none of them is placed. */
+function focusOn(floor: DatacenterFloor, highlight: FloorHighlight, bounds: ViewBox): ViewBox | null {
+  const points = floor.suites.flatMap((suite) =>
+    suite.spaces
+      .filter((s) => s.rack_id !== null && highlight.racks.has(s.rack_id) && s.x !== null && s.y !== null)
+      .map((s): Point => [s.x! + suite.origin_x, s.y! + suite.origin_y]),
+  )
+  if (points.length === 0) return null
+  const xs = points.map((p) => p[0])
+  const ys = points.map((p) => p[1])
+  const aspect = bounds.width / bounds.height
+  const width = Math.max(Math.max(...xs) - Math.min(...xs) + 2 * FOCUS_PADDING, (Math.max(...ys) - Math.min(...ys) + 2 * FOCUS_PADDING) * aspect)
+  const height = width / aspect
+  const cx = (Math.max(...xs) + Math.min(...xs)) / 2
+  const cy = (Math.max(...ys) + Math.min(...ys)) / 2
+  return { x: cx - width / 2, y: cy - height / 2, width, height }
+}
+
+/** Keep a view inside `bounds`, at the building's aspect ratio and zoom limits. */
+function clampView(next: ViewBox, bounds: ViewBox): ViewBox {
+  const width = Math.min(Math.max(next.width, bounds.width / MAX_ZOOM), bounds.width)
+  const height = (width * bounds.height) / bounds.width
+  return {
+    width,
+    height,
+    x: Math.min(Math.max(next.x, bounds.x), bounds.x + bounds.width - width),
+    y: Math.min(Math.max(next.y, bounds.y), bounds.y + bounds.height - height),
+  }
+}
+
+/** Wheel zooms about the cursor and dragging pans, both kept inside `bounds`.
+ * Starts at `focus` when given, else the whole building. */
+function useZoomPan(bounds: ViewBox, focus: ViewBox | null = null) {
+  const [view, setView] = useState(() => (focus ? clampView(focus, bounds) : bounds))
   const viewRef = useRef(view)
   useEffect(() => {
     viewRef.current = view
@@ -245,16 +295,7 @@ function useZoomPan(bounds: ViewBox) {
   useEffect(() => {
     const svg = svgRef.current
     if (!svg) return
-    const clamp = (next: ViewBox): ViewBox => {
-      const width = Math.min(Math.max(next.width, bounds.width / MAX_ZOOM), bounds.width)
-      const height = (width * bounds.height) / bounds.width
-      return {
-        width,
-        height,
-        x: Math.min(Math.max(next.x, bounds.x), bounds.x + bounds.width - width),
-        y: Math.min(Math.max(next.y, bounds.y), bounds.y + bounds.height - height),
-      }
-    }
+    const clamp = (next: ViewBox) => clampView(next, bounds)
     // Registered by hand: React's onWheel is passive, so it can't stop the page scrolling.
     const onWheel = (event: WheelEvent) => {
       event.preventDefault()
@@ -345,6 +386,9 @@ function Tooltip({ hover }: { hover: Hover }) {
         {hover.suite} · row {space.row} · position {space.position}
       </div>
       {space.rack_id !== null && <div>{space.client_name ?? 'Unassigned'}</div>}
+      {hover.changeKw !== null && (
+        <div className="tooltip-alert">{fmtDeltaKw(hover.changeKw)} from baseline · above normal range</div>
+      )}
     </div>
   )
 }

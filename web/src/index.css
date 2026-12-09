@@ -798,3 +798,32 @@ g:hover > .space.occupied {
   align-items: baseline;
   gap: 16px;
 }
+
+/* Floor plan: root cause highlight */
+.space.contributor {
+  fill: var(--status-critical);
+  stroke: var(--status-critical);
+  stroke-width: 0.2;
+}
+.space.dimmed {
+  opacity: 0.35;
+}
+.tooltip-alert {
+  color: var(--status-critical);
+}
+.analysis-banner {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--status-critical);
+  background: var(--surface-0);
+  border-radius: 0 6px 6px 0;
+}
+.analysis-banner .actions {
+  display: flex;
+  gap: 16px;
+  margin-left: auto;
+}

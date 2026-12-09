@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AnalysisChart } from './AnalysisChart'
 import { api, type DeviceAlert, type GroupChange, type PowerNode, type RackChange, type RootCauseAnalysis } from './api'
 import { fmtDeltaKw, fmtKw, fmtPct, fmtUtcTime, parseUtc } from './format'
+import { floorAnalysisHref } from './links'
 import { useFetch } from './useFetch'
 
 const ALERTS_REFRESH_MS = 30_000
@@ -238,7 +239,7 @@ function Analysis({
           />
         )}
       </div>
-      <RackTable analysis={a} />
+      <RackTable analysis={a} floorHref={floorAnalysisHref(deviceId, at, lookback === DEFAULT_LOOKBACK ? null : lookback)} />
     </>
   )
 }
@@ -325,7 +326,7 @@ function Contribution({ title, groups, hasRise }: { title: string; groups: Group
 
 const DEFAULT_RACK_ROWS = 10
 
-function RackTable({ analysis: a }: { analysis: RootCauseAnalysis }) {
+function RackTable({ analysis: a, floorHref }: { analysis: RootCauseAnalysis; floorHref: string }) {
   const [showAll, setShowAll] = useState(false)
   const abnormal = a.racks.filter((r) => r.abnormal)
   // By default: every rack above its normal range, or else the largest changes.
@@ -333,7 +334,14 @@ function RackTable({ analysis: a }: { analysis: RootCauseAnalysis }) {
   return (
     <div className="panel">
       <div className="panel-header">
-        <h3>Contributing racks</h3>
+        <div className="sheet-title">
+          <h3>Contributing racks</h3>
+          {abnormal.length > 0 && (
+            <a className="analysis-link" href={floorHref}>
+              Show on floor plan →
+            </a>
+          )}
+        </div>
         <span className="muted">
           {showAll
             ? `All ${a.racks.length} racks, largest change first`

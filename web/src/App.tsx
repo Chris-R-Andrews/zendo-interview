@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api, type DatacenterFloor } from './api'
 import { DetailsPanel } from './DetailsPanel'
 import { DeviceDetails } from './DeviceDetails'
-import { FloorPlan, type FloorSelection } from './FloorPlan'
+import { FloorPlan, type FloorHighlight, type FloorSelection } from './FloorPlan'
 import { Legend } from './Legend'
+import { analysisHref } from './links'
 import { PowerTree } from './PowerTree'
 import { RackDetails } from './RackDetails'
 import { RootCauseScreen } from './RootCauseScreen'
@@ -50,15 +51,33 @@ export default function App() {
           ))}
         </nav>
       </header>
-      {screen === 'floor' && <FloorScreen />}
+      {screen === 'floor' && <FloorScreen key={params.toString()} params={params} />}
       {screen === 'power' && <PowerScreen />}
       {screen === 'analysis' && <RootCauseScreen datacenterId={DATACENTER_ID} params={params} />}
     </div>
   )
 }
 
-function FloorScreen() {
+/** #/floor, or #/floor?analysis=<device>[&at=…&lookback=…] to draw a root cause
+ * analysis on the plan: the analysed device's busways lit, its racks above their
+ * normal range picked out, and the view zoomed to them. */
+function FloorScreen({ params }: { params: URLSearchParams }) {
   const floor = useFetch(`floor:${DATACENTER_ID}`, () => api.floor(DATACENTER_ID))
+  const analysed = Number(params.get('analysis')) || null
+  const at = params.get('at')
+  const lookback = Number(params.get('lookback')) || 6
+  const analysis = useFetch(`floor-rca:${analysed}:${lookback}:${at}`, () =>
+    analysed === null ? Promise.resolve(null) : api.rootCause(analysed, lookback, at),
+  )
+  const result = analysis.status === 'ok' ? analysis.data : null
+  const highlight = useMemo<FloorHighlight | null>(
+    () =>
+      result && {
+        deviceId: result.device_id,
+        racks: new Map(result.racks.filter((r) => r.abnormal).map((r) => [r.rack_id, { changeKw: r.change_kw }])),
+      },
+    [result],
+  )
   const [selection, setSelection] = useState<FloorSelection | null>(null)
   const selected = floor.status === 'ok' && selection ? find(floor.data, selection) : null
   const close = () => setSelection(null)
@@ -70,9 +89,31 @@ function FloorScreen() {
           <h2>Floor plan</h2>
           <Legend />
         </div>
+        {result && (
+          <div className="analysis-banner">
+            <span>
+              <strong>Root cause analysis of {result.name}</strong>
+              {' · '}
+              {highlight?.racks.size
+                ? `${highlight.racks.size} ${highlight.racks.size === 1 ? 'rack' : 'racks'} above their normal range shown in red`
+                : 'no rack is above its normal range'}
+            </span>
+            <span className="actions">
+              <a className="analysis-link" href={analysisHref(result.device_id, at, lookback)}>
+                ← Back to analysis
+              </a>
+              <a className="analysis-link" href="#/floor">
+                Clear
+              </a>
+            </span>
+          </div>
+        )}
         {floor.status === 'loading' && <p className="muted">Loading…</p>}
         {floor.status === 'error' && <p className="error">{floor.error.message}</p>}
-        {floor.status === 'ok' && <FloorPlan floor={floor.data} selection={selection} onSelect={setSelection} />}
+        {/* With an analysis, wait for it, so the plan opens zoomed to its racks. */}
+        {floor.status === 'ok' && (analysed === null || analysis.status !== 'loading') && (
+          <FloorPlan floor={floor.data} selection={selection} onSelect={setSelection} highlight={highlight} />
+        )}
       </section>
       {/* One panel for either kind, so it stays put as the selection changes. */}
       {selected && (

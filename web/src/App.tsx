@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, type DatacenterFloor } from './api'
 import { DetailsPanel } from './DetailsPanel'
 import { DeviceDetails } from './DeviceDetails'
-import { FloorPlan, type FloorHighlight, type FloorSelection } from './FloorPlan'
+import { FloorPlan, type FloorHighlight, type FloorSelection, type LiveLoads } from './FloorPlan'
 import { Legend } from './Legend'
 import { analysisHref } from './links'
 import { PowerTree } from './PowerTree'
@@ -70,6 +70,11 @@ function FloorScreen({ params }: { params: URLSearchParams }) {
     analysed === null ? Promise.resolve(null) : api.rootCause(analysed, lookback, at),
   )
   const result = analysis.status === 'ok' ? analysis.data : null
+  const live = useFetch(`live-loads:${DATACENTER_ID}`, () => api.liveLoads(DATACENTER_ID), { refreshMs: 10_000 })
+  const loads = useMemo<LiveLoads | null>(
+    () => (live.status === 'ok' ? new Map(live.data.map((d) => [d.device_id, d])) : null),
+    [live],
+  )
   const highlight = useMemo<FloorHighlight | null>(
     () =>
       result && {
@@ -87,7 +92,7 @@ function FloorScreen({ params }: { params: URLSearchParams }) {
       <section className="panel">
         <div className="panel-header">
           <h2>Floor plan</h2>
-          <Legend />
+          <Legend warnings={analysed === null} />
         </div>
         {result && (
           <div className="analysis-banner">
@@ -112,7 +117,7 @@ function FloorScreen({ params }: { params: URLSearchParams }) {
         {floor.status === 'error' && <p className="error">{floor.error.message}</p>}
         {/* With an analysis, wait for it, so the plan opens zoomed to its racks. */}
         {floor.status === 'ok' && (analysed === null || analysis.status !== 'loading') && (
-          <FloorPlan floor={floor.data} selection={selection} onSelect={setSelection} highlight={highlight} />
+          <FloorPlan floor={floor.data} selection={selection} onSelect={setSelection} highlight={highlight} loads={loads} />
         )}
       </section>
       {/* One panel for either kind, so it stays put as the selection changes. */}

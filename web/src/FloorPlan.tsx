@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Busway, DatacenterFloor, FloorDevice, FloorSpace, SuiteFloor } from './api'
-import { fmtDeltaKw, fmtKw } from './format'
+import type { Busway, DatacenterFloor, DeviceLoadNow, FloorDevice, FloorSpace, SuiteFloor } from './api'
+import { fmtDeltaKw, fmtKw, fmtPct } from './format'
 
 // World units are metres. A rack's footprint is its width along the row and its
 // depth across it; in the rack's own frame the busway runs behind it, along +y.
@@ -16,6 +16,18 @@ const BUSWAY_OVERHANG = 0.6 // busway runs past the end racks by this much
 const SUITE_LABEL_OFFSET = 0.8 // suite name sits this far above its hall
 const PADDING = 1.0
 const FOCUS_PADDING = 6.0 // metres around highlighted racks when zooming to them
+const WARNING_PCT = 80 // of capacity: drawn amber; above 100%, red
+
+/** Each device's load now, by device id (rack PDUs included). */
+export type LiveLoads = Map<number, DeviceLoadNow>
+
+/** The class for a device's load against its capacity, if it needs one. */
+function loadClass(load: DeviceLoadNow | undefined): string | null {
+  if (!load) return null
+  if (load.utilization_pct > 100) return 'over-capacity'
+  if (load.utilization_pct > WARNING_PCT) return 'over-warning'
+  return null
+}
 
 export type FloorSelection = { kind: 'rack'; spaceId: number } | { kind: 'device'; deviceId: number }
 
@@ -31,9 +43,9 @@ type Placed = FloorSpace & { x: number; y: number }
 type ViewBox = { x: number; y: number; width: number; height: number }
 type Point = [number, number]
 type Hover = { left: number; top: number } & (
-  | { kind: 'space'; space: FloorSpace; suite: string; changeKw: number | null }
+  | { kind: 'space'; space: FloorSpace; suite: string; changeKw: number | null; load: DeviceLoadNow | null }
   | { kind: 'busway'; busway: Busway; rackCount: number; feeder: string | null }
-  | { kind: 'device'; device: FloorDevice }
+  | { kind: 'device'; device: FloorDevice; load: DeviceLoadNow | null }
 )
 
 interface Props {
@@ -41,9 +53,12 @@ interface Props {
   selection: FloorSelection | null
   onSelect: (selection: FloorSelection) => void
   highlight?: FloorHighlight | null
+  /** Live loads: racks and cabinets above 80% of capacity are marked. Not drawn
+   * while an analysis is highlighted, so its racks stand out alone. */
+  loads?: LiveLoads | null
 }
 
-export function FloorPlan({ floor, selection, onSelect, highlight = null }: Props) {
+export function FloorPlan({ floor, selection, onSelect, highlight = null, loads = null }: Props) {
   const [hover, setHover] = useState<Hover | null>(null)
   const { suites, bounds } = useMemo(() => layout(floor), [floor])
   const focus = useMemo(() => (highlight ? focusOn(floor, highlight, bounds) : null), [floor, highlight, bounds])
@@ -75,6 +90,8 @@ export function FloorPlan({ floor, selection, onSelect, highlight = null }: Prop
           .filter((b) => litDevices.has(b.device_id))
           .flatMap((b) => b.space_ids),
   )
+
+  const warnings = highlight ? null : loads
 
   const at = (event: React.MouseEvent) => ({ left: event.clientX + 12, top: event.clientY + 12 })
 
@@ -137,6 +154,9 @@ export function FloorPlan({ floor, selection, onSelect, highlight = null }: Prop
               const occupied = space.rack_id !== null
               const classes = ['space', occupied ? 'occupied' : 'empty']
               const change = space.rack_id !== null ? highlight?.racks.get(space.rack_id) : undefined
+              const load = space.rack_id !== null ? loads?.get(space.device_id) : undefined
+              const warning = space.rack_id !== null ? loadClass(warnings?.get(space.device_id)) : null
+              if (warning) classes.push(warning)
               if (change) classes.push('contributor')
               else if (litSpaces.has(space.space_id)) classes.push('selected')
               else if (highlight) classes.push('dimmed')
@@ -146,7 +166,14 @@ export function FloorPlan({ floor, selection, onSelect, highlight = null }: Prop
                   transform={`translate(${space.x} ${space.y}) rotate(${space.rotation ?? 0})`}
                   onClick={() => occupied && onSelect({ kind: 'rack', spaceId: space.space_id })}
                   onMouseMove={(event) =>
-                    setHover({ kind: 'space', space, suite: suite.name, changeKw: change?.changeKw ?? null, ...at(event) })
+                    setHover({
+                      kind: 'space',
+                      space,
+                      suite: suite.name,
+                      changeKw: change?.changeKw ?? null,
+                      load: load ?? null,
+                      ...at(event),
+                    })
                   }
                 >
                   {occupied && (
@@ -169,10 +196,19 @@ export function FloorPlan({ floor, selection, onSelect, highlight = null }: Prop
             {suite.devices.map((device) => (
               <g
                 key={device.device_id}
-                className={`cabinet ${device.device_type}${litDevices.has(device.device_id) ? ' selected' : ''}`}
+                className={[
+                  'cabinet',
+                  device.device_type,
+                  litDevices.has(device.device_id) && 'selected',
+                  loadClass(warnings?.get(device.device_id)),
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
                 transform={`translate(${device.x} ${device.y}) rotate(${device.rotation ?? 0})`}
                 onClick={() => onSelect({ kind: 'device', deviceId: device.device_id })}
-                onMouseMove={(event) => setHover({ kind: 'device', device, ...at(event) })}
+                onMouseMove={(event) =>
+                  setHover({ kind: 'device', device, load: loads?.get(device.device_id) ?? null, ...at(event) })
+                }
               >
                 <rect
                   x={-CABINET.width / 2}
@@ -375,6 +411,7 @@ function Tooltip({ hover }: { hover: Hover }) {
         <div className="muted">
           {hover.device.device_type.toUpperCase()} · {fmtKw(hover.device.capacity_limit_kw)}
         </div>
+        <LoadLine load={hover.load} />
       </div>
     )
   }
@@ -386,9 +423,22 @@ function Tooltip({ hover }: { hover: Hover }) {
         {hover.suite} · row {space.row} · position {space.position}
       </div>
       {space.rack_id !== null && <div>{space.client_name ?? 'Unassigned'}</div>}
+      {space.rack_id !== null && <LoadLine load={hover.load} />}
       {hover.changeKw !== null && (
         <div className="tooltip-alert">{fmtDeltaKw(hover.changeKw)} from baseline · above normal range</div>
       )}
+    </div>
+  )
+}
+
+/** Load now and share of capacity, flagged when above 80% or above capacity. */
+function LoadLine({ load }: { load: DeviceLoadNow | null }) {
+  if (!load) return null
+  const level = loadClass(load)
+  return (
+    <div className={level ? `tooltip-${level}` : undefined}>
+      {fmtKw(load.load_kw)} now · {fmtPct(load.utilization_pct)} of capacity
+      {level === 'over-capacity' ? ' · above capacity' : level === 'over-warning' ? ' · above 80%' : ''}
     </div>
   )
 }

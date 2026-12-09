@@ -38,6 +38,14 @@ class DeviceSeries(BaseModel):
     points: list[SeriesPoint]
 
 
+class DeviceLoadNow(BaseModel):
+    """One device's load right now, for colouring the floor plan: rack PDUs from
+    their latest sample, everything above them rolled up."""
+    device_id: int
+    load_kw: float
+    utilization_pct: float           # load_kw / capacity_limit_kw * 100
+
+
 class DeviceLive(BaseModel):
     """A device's load right now, from the raw 5-second samples. For PDUs, UPSs and
     the MSB, the sum of the latest sample from every rack PDU beneath it."""

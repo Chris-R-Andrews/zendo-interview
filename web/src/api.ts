@@ -110,6 +110,13 @@ export interface DeviceSeries {
   points: SeriesPoint[]
 }
 
+/** A device's load now as a share of its capacity; rack PDUs included. */
+export interface DeviceLoadNow {
+  device_id: number
+  load_kw: number
+  utilization_pct: number
+}
+
 export interface DeviceAlert {
   device_id: number
   name: string
@@ -199,6 +206,7 @@ export const api = {
   live: (deviceId: number) => get<DeviceLive>(`/api/devices/${deviceId}/live`),
   powerTree: (datacenterId: number) =>
     get<PowerNode[]>(`/api/datacenters/${datacenterId}/power-tree`),
+  liveLoads: (datacenterId: number) => get<DeviceLoadNow[]>(`/api/datacenters/${datacenterId}/live-loads`),
   alerts: (datacenterId: number) => get<DeviceAlert[]>(`/api/datacenters/${datacenterId}/alerts`),
   rootCause: (deviceId: number, lookbackHours: number, at: string | null) =>
     get<RootCauseAnalysis>(

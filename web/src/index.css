@@ -799,6 +799,39 @@ g:hover > .space.occupied {
   gap: 16px;
 }
 
+/* Floor plan: live load warnings. Racks are filled; cabinets keep their
+   colour and take a heavy outline, so their labels stay readable. */
+.space.occupied.over-warning {
+  fill: var(--status-warning);
+  stroke: var(--status-warning);
+}
+.space.occupied.over-capacity {
+  fill: var(--status-critical);
+  stroke: var(--status-critical);
+}
+.cabinet.over-warning rect {
+  fill: color-mix(in srgb, var(--status-warning) 22%, var(--cabinet));
+  stroke: var(--status-warning);
+  stroke-width: 0.2;
+}
+.cabinet.over-capacity rect {
+  fill: color-mix(in srgb, var(--status-critical) 22%, var(--cabinet));
+  stroke: var(--status-critical);
+  stroke-width: 0.2;
+}
+.swatch.over-warning {
+  background: var(--status-warning);
+}
+.swatch.over-capacity {
+  background: var(--status-critical);
+}
+.tooltip-over-warning {
+  color: var(--status-warning);
+}
+.tooltip-over-capacity {
+  color: var(--status-critical);
+}
+
 /* Floor plan: root cause highlight */
 .space.contributor {
   fill: var(--status-critical);

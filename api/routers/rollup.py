@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 
 from api.deps import DbSession
-from api.schemas import DeviceLive, DeviceSeries, DeviceUtilization, PowerNode
+from api.schemas import DeviceLive, DeviceLoadNow, DeviceSeries, DeviceUtilization, PowerNode
 from api.services.power_tree_service import PowerTreeService
 from api.services.rollup_service import RollupService
 
@@ -22,6 +22,13 @@ def datacenter_utilization(
     """Per-device peak/mean load and utilization for a datacenter over its whole
     reading history, most utilized first."""
     return RollupService(db).datacenter_utilization(datacenter_id)
+
+
+@router.get("/datacenters/{datacenter_id}/live-loads", response_model=list[DeviceLoadNow])
+def live_loads(datacenter_id: int, db: DbSession) -> list[DeviceLoadNow]:
+    """Every device's load now, rack PDUs included, as a share of its capacity:
+    for marking racks and cabinets near or over their limit on the floor plan."""
+    return RollupService(db).live_utilization(datacenter_id)
 
 
 @router.get("/datacenters/{datacenter_id}/power-tree", response_model=list[PowerNode])

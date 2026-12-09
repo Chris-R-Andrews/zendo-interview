@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from api.repositories.power_repository import PowerRepository
-from api.schemas import DeviceLive, DeviceSeries, DeviceUtilization, SeriesPoint
+from api.schemas import DeviceLive, DeviceLoadNow, DeviceSeries, DeviceUtilization, SeriesPoint
 from db.models import PowerDevice
 from lib.clock import utcnow
 
@@ -92,6 +92,19 @@ class RollupService:
         for device in devices:
             roll_up(device.id)
         return kw
+
+    def live_utilization(self, datacenter_id: int, *, now: datetime | None = None) -> list[DeviceLoadNow]:
+        """Every reporting device's load now and its share of its capacity."""
+        capacity = {d.id: d.capacity_limit_kw for d in self.repo.devices_for_datacenter(datacenter_id)}
+        return [
+            DeviceLoadNow(
+                device_id=device_id,
+                load_kw=round(kw, 3),
+                utilization_pct=round(kw / capacity[device_id] * 100.0, 2),
+            )
+            for device_id, kw in self.live_loads(datacenter_id, now=now).items()
+            if capacity.get(device_id)
+        ]
 
     def datacenter_utilization(self, datacenter_id: int) -> list[DeviceUtilization]:
         """Peak/mean load and time over 80% of capacity for every device in the

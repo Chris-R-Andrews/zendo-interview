@@ -1,4 +1,5 @@
-export function Legend() {
+/** The floor plan's key. Load warnings are listed only while they are drawn. */
+export function Legend({ warnings = true }: { warnings?: boolean }) {
   return (
     <div className="legend">
       <span className="legend-item">
@@ -21,6 +22,18 @@ export function Legend() {
         <span className="swatch cabinet ups" />
         UPS
       </span>
+      {warnings && (
+        <>
+          <span className="legend-item">
+            <span className="swatch over-warning" />
+            Above 80%
+          </span>
+          <span className="legend-item">
+            <span className="swatch over-capacity" />
+            Above capacity
+          </span>
+        </>
+      )}
     </div>
   )
 }

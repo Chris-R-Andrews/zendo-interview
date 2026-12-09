@@ -225,3 +225,20 @@ class RootCauseAnalysis(BaseModel):
     by_tenant: list[GroupChange]
     by_downstream: list[GroupChange]
     racks: list[RackChange]          # largest change first
+
+
+class DeviceAlert(BaseModel):
+    """An upstream device (MSB, UPS or PDU) above the alert threshold now, or at
+    some point in the window: a candidate for root cause analysis."""
+    device_id: int
+    name: str
+    device_type: str
+    suite_id: int | None
+    capacity_limit_kw: float
+    current_kw: float | None         # live, from the raw samples
+    current_pct: float | None
+    peak_kw: float                   # highest per-minute load in the window
+    peak_pct: float
+    peak_at: datetime                # UTC
+    minutes_over: int                # minutes above the threshold in the window
+    over_now: bool

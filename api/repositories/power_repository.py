@@ -121,6 +121,27 @@ class PowerRepository:
         )
         return [(device_id, timestamp, watts) for device_id, timestamp, watts in rows]
 
+    def load_by_minute_per_feeder(
+        self, datacenter_id: int, start: datetime, end: datetime
+    ) -> list[tuple[int, datetime, float]]:
+        """Total watts per minute for every device that feeds rack PDUs directly
+        (the PDUs), in one grouped query: (feeder_id, timestamp, watts). Devices
+        above them are sums of these."""
+        rack_pdu = select(PowerDevice.id).where(
+            PowerDevice.datacenter_id == datacenter_id, PowerDevice.device_type == "rack_pdu"
+        )
+        rows = self.session.execute(
+            select(PowerConnection.source_id, PowerReading.timestamp, func.sum(PowerReading.watts))
+            .join(PowerConnection, PowerConnection.target_id == PowerReading.device_id)
+            .where(
+                PowerConnection.target_id.in_(rack_pdu),
+                PowerReading.timestamp >= start,
+                PowerReading.timestamp <= end,
+            )
+            .group_by(PowerConnection.source_id, PowerReading.timestamp)
+        )
+        return [(feeder_id, timestamp, watts) for feeder_id, timestamp, watts in rows]
+
     def latest_samples(
         self, device_ids: set[int], since: datetime
     ) -> list[tuple[int, datetime, float]]:

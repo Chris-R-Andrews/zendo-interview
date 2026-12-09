@@ -143,6 +143,10 @@ class RollupService:
                 roll_up(device_id)
         return series
 
+    def tree(self, datacenter_id: int) -> _Tree:
+        """The datacenter's power tree: who feeds whom, and which devices are rack PDUs."""
+        return self._tree(datacenter_id, self.repo.devices_for_datacenter(datacenter_id))
+
     def _tree(self, datacenter_id: int, devices: list[PowerDevice]) -> _Tree:
         children: dict[int, list[int]] = defaultdict(list)
         for conn in self.repo.connections_for_datacenter(datacenter_id):
@@ -154,6 +158,9 @@ class RollupService:
 class _Tree:
     children: dict[int, list[int]]
     rack_pdu_ids: set[int]
+
+    def parent_of(self) -> dict[int, int]:
+        return {child: parent for parent, children in self.children.items() for child in children}
 
     def leaves_under(self, device_id: int) -> set[int]:
         """The rack PDUs at or beneath ``device_id``."""

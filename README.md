@@ -154,6 +154,16 @@ simulator ─┘             └─ PowerIngester ──▶ power_readings   per
   and roll-ups read from it.
 - `power_samples` is **live**: the raw samples from the last hour. The app's
   "now" values read from it.
+- `feeder_minute_loads` is a **roll-up** of `power_readings`: each PDU's total
+  per minute, so history above rack level reads one row per PDU instead of one
+  per rack (alerts, and the series of PDUs, UPSs and the MSB). `ReadingStore`
+  keeps it in step: every batch of readings it writes, including rewrites of
+  history, refreshes the PDU-minutes that batch touched. The API, simulator and
+  ingester build it at startup in a database seeded before it existed. Readings
+  written any other way need `db.rollups.rebuild_feeder_rollup`.
+
+The database runs in WAL mode (`db/database.py`), so the simulator's writes
+every minute don't block the API's reads.
 
 With the simulator, the per-minute ingester isn't run. The simulator writes
 `power_readings` itself, because it backfills history and rewrites it for

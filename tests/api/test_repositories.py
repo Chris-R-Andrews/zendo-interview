@@ -54,11 +54,19 @@ def session(session_factory):
         yield session
 
 
+def rows(columns):
+    """ReadingColumns back as sorted (device_id, timestamp, watts) tuples."""
+    return sorted(
+        (int(d), t.astype("datetime64[us]").item(), float(w))
+        for d, t, w in zip(columns.device_ids, columns.timestamps, columns.watts, strict=True)
+    )
+
+
 def test_readings_by_device_keeps_devices_apart_within_the_window(session):
-    rows = PowerRepository(session).readings_by_device(
+    columns = PowerRepository(session).readings_by_device(
         {RACK_1, RACK_2}, BASE + timedelta(minutes=1), BASE + timedelta(minutes=3)
     )
-    assert rows == [
+    assert rows(columns) == [
         (RACK_1, BASE + timedelta(minutes=1), 1001.0),
         (RACK_1, BASE + timedelta(minutes=2), 1002.0),
         (RACK_1, BASE + timedelta(minutes=3), 1003.0),
@@ -70,12 +78,12 @@ def test_readings_by_device_keeps_devices_apart_within_the_window(session):
 
 def test_readings_by_device_switches_index_for_many_devices(session, monkeypatch):
     monkeypatch.setattr(PowerRepository, "PER_DEVICE_LOOKUP_MAX", 1)
-    rows = PowerRepository(session).readings_by_device({RACK_1, RACK_2}, BASE, BASE)
-    assert rows == [(RACK_1, BASE, 1000.0), (RACK_2, BASE, 2000.0)]
+    columns = PowerRepository(session).readings_by_device({RACK_1, RACK_2}, BASE, BASE)
+    assert rows(columns) == [(RACK_1, BASE, 1000.0), (RACK_2, BASE, 2000.0)]
 
 
 def test_readings_by_device_with_no_devices_is_empty(session):
-    assert PowerRepository(session).readings_by_device(set(), BASE, BASE) == []
+    assert len(PowerRepository(session).readings_by_device(set(), BASE, BASE)) == 0
 
 
 def test_contexts_give_each_racks_tenant_location_and_feeding_pdu(session):

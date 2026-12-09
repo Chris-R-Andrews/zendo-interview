@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 import numpy as np
 import pytest
 
+from api.repositories.power_repository import ReadingColumns
 from api.repositories.rack_repository import RackContext
 from api.services.root_cause import (
     Device,
@@ -75,12 +76,18 @@ def test_steps_are_only_searched_for_within_the_lookback():
 # ── to_readings ───────────────────────────────────────────────────────────────
 
 def test_readings_are_laid_out_as_racks_by_minutes_in_kw():
-    rows = [(1, START, 1000.0), (2, START + timedelta(minutes=2), 3000.0)]
-    readings = to_readings(rows, [1, 2], START, START + timedelta(minutes=2, seconds=30))
+    rows = ReadingColumns.from_rows([
+        (1, START, 1000.0),
+        (2, START + timedelta(minutes=2), 3000.0),
+        (9, START, 5000.0),  # not one of the racks
+        (1, START + timedelta(minutes=3), 7000.0),  # after the window
+    ])
+    readings = to_readings(rows, [2, 1], START, START + timedelta(minutes=2, seconds=30))
     assert readings.loads_kw.shape == (2, 3)
-    assert readings.loads_kw[0, 0] == 1.0
-    assert readings.loads_kw[1, 2] == 3.0
-    assert np.isnan(readings.loads_kw[0, 1])
+    assert readings.loads_kw[1, 0] == 1.0  # rows follow the order the racks are given in
+    assert readings.loads_kw[0, 2] == 3.0
+    assert np.isnan(readings.loads_kw[1, 1])
+    assert np.count_nonzero(~np.isnan(readings.loads_kw)) == 2
 
 
 def test_trailing_minutes_nothing_reported_in_are_dropped():

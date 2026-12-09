@@ -268,6 +268,28 @@ class PowerSample(Base):
     __table_args__ = (Index("ix_power_samples_timestamp", "timestamp"),)
 
 
+class FeederMinuteLoad(Base):
+    """Per-minute load of each device that feeds rack PDUs directly (the PDUs):
+    the sum of that minute's readings from the rack PDUs it feeds. Derived from
+    ``power_readings``; only ``db/rollups.py`` writes it.
+
+    Rolled-up history (alerts, series above rack level) reads one row per PDU per
+    minute instead of one per rack: 1/20 of the rows here.
+
+    Kept in step by ``ingestion.store.ReadingStore``, which every writer of
+    readings uses (simulator and ingester): each batch it writes refreshes the
+    PDU-minutes it touched, and pruning and clearing take the roll-up with them.
+    Footguns: readings written any other way (raw SQL, test fixtures) and
+    rewiring ``power_connections`` both need ``rebuild_feeder_rollup``.
+    """
+    __tablename__ = "feeder_minute_loads"
+
+    device_id = Column(Integer, ForeignKey("power_devices.id"), primary_key=True, nullable=False)
+    timestamp = Column(DateTime, primary_key=True, nullable=False)  # UTC
+    watts = Column(Float, nullable=False)
+    readings = Column(Integer, nullable=False)  # rack PDU readings summed
+
+
 class ClientContract(Base):
     """A client's contracted power within a suite."""
     __tablename__ = "client_contracts"

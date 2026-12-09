@@ -21,8 +21,9 @@ from datetime import timedelta
 
 import uvicorn
 
-from db.database import SessionLocal
+from db.database import SessionLocal, engine
 from db.models import PowerSample
+from db.rollups import ensure_feeder_rollup
 from ingestion.fanout import FanOut
 from ingestion.raw_ingester import RawIngester
 from ingestion.store import ReadingStore
@@ -45,6 +46,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=0, help="varies every rack's baseline")
     args = parser.parse_args()
 
+    ensure_feeder_rollup(engine)  # the store keeps it in step from here
     with SessionLocal() as session:
         racks = metered_racks(session)
     if not racks:

@@ -78,7 +78,7 @@ class RootCauseService:
             d for d in self._power.devices_for_datacenter(datacenter_id) if d.device_type in ALERT_TYPES
         ]
         tree = self._rollup.tree(datacenter_id)
-        rows = self._power.load_by_minute_per_feeder(datacenter_id, end - timedelta(hours=hours), end)
+        rows = self._power.feeder_loads(datacenter_id, end - timedelta(hours=hours), end)
         if not rows:
             return []
         start = min(timestamp for _, timestamp, _ in rows)

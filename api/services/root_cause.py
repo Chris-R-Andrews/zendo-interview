@@ -27,6 +27,7 @@ from datetime import datetime, timedelta
 
 import numpy as np
 
+from api.repositories.power_repository import ReadingColumns
 from api.repositories.rack_repository import RackContext
 from api.schemas import GroupChange, LoadStep, RackChange, RootCauseAnalysis
 
@@ -58,19 +59,25 @@ class Readings:
 
 
 def to_readings(
-    rows: Sequence[tuple[int, datetime, float]], rack_pdu_ids: Sequence[int], start: datetime, end: datetime
+    columns: ReadingColumns, rack_pdu_ids: Sequence[int], start: datetime, end: datetime
 ) -> Readings:
-    """Lay out (device_id, timestamp, watts) rows as a racks × minutes kW grid
-    covering whole minutes from ``start`` to ``end``."""
+    """Lay out readings as a racks × minutes kW grid covering whole minutes from
+    ``start`` to ``end``. Readings of other devices or outside the window are
+    ignored."""
     start = start.replace(second=0, microsecond=0)
     minutes = int((end.replace(second=0, microsecond=0) - start).total_seconds() // 60) + 1
     ids = list(rack_pdu_ids)
-    row_of = {device_id: i for i, device_id in enumerate(ids)}
     grid = np.full((len(ids), minutes), np.nan)
-    for device_id, timestamp, watts in rows:
-        t = int((timestamp - start).total_seconds() // 60)
-        if device_id in row_of and 0 <= t < minutes:
-            grid[row_of[device_id], t] = watts / 1000.0
+    if not ids or len(columns) == 0:
+        return Readings(start, ids, grid)
+    # Each reading's row (by device) and column (by minute), all at once.
+    id_array = np.asarray(ids, dtype=np.int64)
+    order = np.argsort(id_array)
+    found = np.clip(np.searchsorted(id_array, columns.device_ids, sorter=order), 0, len(ids) - 1)
+    row = order[found]
+    column = (columns.timestamps - np.datetime64(start, "us")) // np.timedelta64(1, "m")
+    keep = (id_array[row] == columns.device_ids) & (column >= 0) & (column < minutes)
+    grid[row[keep], column[keep]] = columns.watts[keep] / 1000.0
     return Readings(start, ids, grid)
 
 

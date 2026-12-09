@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import os
 
-from db.database import SessionLocal
+from db.database import SessionLocal, engine
 from db.models import PowerReading, PowerSample
+from db.rollups import ensure_feeder_rollup
 from ingestion.fanout import FanOut
 from ingestion.power_ingester import PowerIngester
 from ingestion.raw_ingester import RawIngester
@@ -29,6 +30,7 @@ def main() -> None:
             "to the telemetry publisher."
         )
 
+    ensure_feeder_rollup(engine)  # the store keeps it in step from here
     data_center_id = int(os.getenv("BMS_DATACENTER_ID", "1"))
     stream = BmsSampleStream(RealDatacenterStream(url), token, data_center_id)
     fanout = FanOut(stream)

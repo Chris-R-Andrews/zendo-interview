@@ -5,12 +5,38 @@ HTTP concerns out of here and query concerns out of services.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime
 
+import numpy as np
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from db.models import PowerConnection, PowerDevice, PowerReading, PowerSample
+from db.models import FeederMinuteLoad, PowerConnection, PowerDevice, PowerReading, PowerSample
+
+
+@dataclass(frozen=True)
+class ReadingColumns:
+    """Per-minute readings as parallel arrays, one entry per reading. A day of a
+    whole site is 1.44 M readings: as arrays they lay out into a grid in
+    milliseconds, where a Python tuple per reading took seconds."""
+    device_ids: np.ndarray  # int64
+    timestamps: np.ndarray  # datetime64[us], naive UTC
+    watts: np.ndarray  # float64
+
+    def __len__(self) -> int:
+        return len(self.device_ids)
+
+    @classmethod
+    def from_rows(cls, rows: Iterable[tuple[int, datetime, float]]) -> ReadingColumns:
+        """From (device_id, timestamp, watts) tuples."""
+        rows = list(rows)
+        return cls(
+            np.array([r[0] for r in rows], dtype=np.int64),
+            np.array([r[1] for r in rows], dtype="datetime64[us]"),
+            np.array([r[2] for r in rows], dtype=np.float64),
+        )
 
 
 class PowerRepository:
@@ -97,50 +123,76 @@ class PowerRepository:
         rows = self.session.execute(query.group_by(PowerReading.timestamp).order_by(PowerReading.timestamp))
         return [(timestamp, watts) for timestamp, watts in rows]
 
-    def readings_by_device(
-        self, device_ids: set[int], start: datetime, end: datetime
-    ) -> list[tuple[int, datetime, float]]:
-        """Every per-minute reading of ``device_ids`` in [start, end], ordered by
-        device then time: (device_id, timestamp, watts). Unlike ``load_by_minute``
-        it keeps devices apart, so a change can be traced to individual racks."""
-        if not device_ids:
-            return []
-        # Same index choice as ``load_by_minute``: per device for a handful,
-        # the timestamp index across many.
-        device = PowerReading.device_id if len(device_ids) <= self.PER_DEVICE_LOOKUP_MAX else (
-            PowerReading.device_id + 0
-        )
-        rows = self.session.execute(
-            select(PowerReading.device_id, PowerReading.timestamp, PowerReading.watts)
-            .where(
-                device.in_(device_ids),
-                PowerReading.timestamp >= start,
-                PowerReading.timestamp <= end,
-            )
-            .order_by(PowerReading.device_id, PowerReading.timestamp)
-        )
-        return [(device_id, timestamp, watts) for device_id, timestamp, watts in rows]
+    def readings_by_device(self, device_ids: set[int], start: datetime, end: datetime) -> ReadingColumns:
+        """Every per-minute reading of ``device_ids`` in [start, end], in no
+        particular order. Unlike ``load_by_minute`` it keeps devices apart, so a
+        change can be traced to individual racks.
 
-    def load_by_minute_per_feeder(
-        self, datacenter_id: int, start: datetime, end: datetime
-    ) -> list[tuple[int, datetime, float]]:
-        """Total watts per minute for every device that feeds rack PDUs directly
-        (the PDUs), in one grouped query: (feeder_id, timestamp, watts). Devices
-        above them are sums of these."""
-        rack_pdu = select(PowerDevice.id).where(
-            PowerDevice.datacenter_id == datacenter_id, PowerDevice.device_type == "rack_pdu"
-        )
-        rows = self.session.execute(
-            select(PowerConnection.source_id, PowerReading.timestamp, func.sum(PowerReading.watts))
-            .join(PowerConnection, PowerConnection.target_id == PowerReading.device_id)
-            .where(
-                PowerConnection.target_id.in_(rack_pdu),
-                PowerReading.timestamp >= start,
-                PowerReading.timestamp <= end,
+        Read through the driver's cursor rather than SQLAlchemy: for the MSB that's
+        1.44 M rows, and building a SQLAlchemy row and parsing a timestamp string
+        into a ``datetime`` for each took 1.6 s of a 2.7 s analysis. numpy parses
+        the timestamps (stored as ISO text in SQLite) in one pass instead."""
+        if not device_ids:
+            return ReadingColumns.from_rows([])
+        # Same index choice as ``load_by_minute``: per device for a handful, the
+        # timestamp index across many.
+        device = "device_id" if len(device_ids) <= self.PER_DEVICE_LOOKUP_MAX else "device_id + 0"
+        placeholders = ", ".join("?" * len(device_ids))
+        # The column's own formatting, so the bounds compare like the stored text.
+        dialect = self.session.get_bind().dialect
+        stored = PowerReading.timestamp.type.dialect_impl(dialect).bind_processor(dialect)
+        cursor = self.session.connection().connection.cursor()
+        try:
+            cursor.execute(
+                "SELECT device_id, timestamp, watts FROM power_readings"
+                f" WHERE {device} IN ({placeholders}) AND timestamp >= ? AND timestamp <= ?",
+                [*device_ids, stored(start), stored(end)],
             )
-            .group_by(PowerConnection.source_id, PowerReading.timestamp)
+            rows = cursor.fetchall()
+        finally:
+            cursor.close()
+        if not rows:
+            return ReadingColumns.from_rows([])
+        ids, timestamps, watts = zip(*rows, strict=True)
+        return ReadingColumns(
+            np.fromiter(ids, dtype=np.int64, count=len(ids)),
+            np.array(timestamps, dtype="datetime64[us]"),
+            np.fromiter(watts, dtype=np.float64, count=len(watts)),
         )
-        return [(feeder_id, timestamp, watts) for feeder_id, timestamp, watts in rows]
+
+    def feeder_load_by_minute(
+        self, feeder_ids: set[int], start: datetime | None = None, end: datetime | None = None
+    ) -> list[tuple[datetime, float]]:
+        """Total watts across ``feeder_ids`` for each minute in [start, end], from
+        the feeder roll-up: the same totals as ``load_by_minute`` over every rack
+        PDU they feed, from one row per feeder per minute."""
+        if not feeder_ids:
+            return []
+        query = select(FeederMinuteLoad.timestamp, func.sum(FeederMinuteLoad.watts)).where(
+            FeederMinuteLoad.device_id.in_(feeder_ids)
+        )
+        if start is not None:
+            query = query.where(FeederMinuteLoad.timestamp >= start)
+        if end is not None:
+            query = query.where(FeederMinuteLoad.timestamp <= end)
+        rows = self.session.execute(query.group_by(FeederMinuteLoad.timestamp).order_by(FeederMinuteLoad.timestamp))
+        return [(timestamp, watts) for timestamp, watts in rows]
+
+    def feeder_loads(
+        self, datacenter_id: int, start: datetime | None = None, end: datetime | None = None
+    ) -> list[tuple[int, datetime, float]]:
+        """Every feeder's (PDU's) watts per minute in [start, end], from the feeder
+        roll-up: (feeder_id, timestamp, watts). Devices above them sum these."""
+        query = (
+            select(FeederMinuteLoad.device_id, FeederMinuteLoad.timestamp, FeederMinuteLoad.watts)
+            .join(PowerDevice, PowerDevice.id == FeederMinuteLoad.device_id)
+            .where(PowerDevice.datacenter_id == datacenter_id)
+        )
+        if start is not None:
+            query = query.where(FeederMinuteLoad.timestamp >= start)
+        if end is not None:
+            query = query.where(FeederMinuteLoad.timestamp <= end)
+        return [(feeder_id, timestamp, watts) for feeder_id, timestamp, watts in self.session.execute(query)]
 
     def latest_samples(
         self, device_ids: set[int], since: datetime

@@ -159,3 +159,69 @@ class SuiteUpdate(BaseModel):
     """Partial update for a suite; unset fields are left unchanged."""
     name: str | None = None
     sla_capacity_kw: float | None = None
+
+
+class RackChange(BaseModel):
+    """One rack's share of a device's load change: mean load over the baseline
+    period against the current period."""
+    rack_id: int
+    rack_name: str | None
+    client_name: str | None
+    suite_name: str
+    row: str
+    position: int
+    pdu_name: str | None             # the PDU feeding the rack
+    capacity_kw: float               # the rack PDU's rating
+    baseline_kw: float
+    current_kw: float
+    change_kw: float
+    share_pct: float | None          # of the device's change; None when it barely moved
+    current_pct_of_capacity: float
+    normal_max_kw: float | None      # top of the rack's normal range before the change
+    abnormal: bool                   # rose beyond its normal range
+
+
+class GroupChange(BaseModel):
+    """The load change of a group of racks: a tenant, a downstream device or a row."""
+    key: str
+    baseline_kw: float
+    current_kw: float
+    change_kw: float
+    share_pct: float | None
+    rack_count: int
+    abnormal_rack_count: int
+
+
+class LoadStep(BaseModel):
+    """A sustained rise in the device's load, from where it began to rise."""
+    onset: datetime                  # UTC
+    change_kw: float
+
+
+class RootCauseAnalysis(BaseModel):
+    """Why a device's load is where it is: when it rose, and which racks, tenants
+    and downstream devices the rise comes from. Rack changes sum exactly to the
+    device's change, since only rack PDUs are metered."""
+    device_id: int
+    name: str
+    device_type: str
+    capacity_limit_kw: float
+    analysed_at: datetime            # end of the current period, UTC
+    lookback_hours: float
+    steps: list[LoadStep]            # oldest first; empty when no significant rise
+    baseline_start: datetime
+    baseline_end: datetime
+    current_start: datetime
+    baseline_kw: float
+    current_kw: float
+    change_kw: float
+    baseline_pct: float
+    current_pct: float
+    abnormal_rack_count: int
+    abnormal_change_kw: float        # the change across racks beyond their normal range
+    other_change_kw: float           # ...and across every other rack (routine variation)
+    summary: str
+    downstream_kind: str | None      # what by_downstream groups by: "UPS", "PDU" or "row"
+    by_tenant: list[GroupChange]
+    by_downstream: list[GroupChange]
+    racks: list[RackChange]          # largest change first

@@ -97,6 +97,30 @@ class PowerRepository:
         rows = self.session.execute(query.group_by(PowerReading.timestamp).order_by(PowerReading.timestamp))
         return [(timestamp, watts) for timestamp, watts in rows]
 
+    def readings_by_device(
+        self, device_ids: set[int], start: datetime, end: datetime
+    ) -> list[tuple[int, datetime, float]]:
+        """Every per-minute reading of ``device_ids`` in [start, end], ordered by
+        device then time: (device_id, timestamp, watts). Unlike ``load_by_minute``
+        it keeps devices apart, so a change can be traced to individual racks."""
+        if not device_ids:
+            return []
+        # Same index choice as ``load_by_minute``: per device for a handful,
+        # the timestamp index across many.
+        device = PowerReading.device_id if len(device_ids) <= self.PER_DEVICE_LOOKUP_MAX else (
+            PowerReading.device_id + 0
+        )
+        rows = self.session.execute(
+            select(PowerReading.device_id, PowerReading.timestamp, PowerReading.watts)
+            .where(
+                device.in_(device_ids),
+                PowerReading.timestamp >= start,
+                PowerReading.timestamp <= end,
+            )
+            .order_by(PowerReading.device_id, PowerReading.timestamp)
+        )
+        return [(device_id, timestamp, watts) for device_id, timestamp, watts in rows]
+
     def latest_samples(
         self, device_ids: set[int], since: datetime
     ) -> list[tuple[int, datetime, float]]:

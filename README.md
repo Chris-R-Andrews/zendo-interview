@@ -82,6 +82,15 @@ curl -X DELETE localhost:8020/spikes/1 # remove one, rewriting the history it co
 
 Spikes live in the simulator's memory, so restarting it clears them.
 
+### Ready-made incidents
+
+`make scenarios` adds a fixed set of incidents to the running simulator, each
+sized from the device's live load: a single tenant overloading a shared PDU, a
+UPS-wide ramp that started three hours ago, two staggered increases under one
+UPS, and an untouched hall as a control. `make scenarios ARGS=--list` describes
+them and what root cause analysis should find. Rerun it after restarting the
+simulator.
+
 ## Ingesting live telemetry
 
 The ingesters read from our telemetry publisher, which streams 5-second samples

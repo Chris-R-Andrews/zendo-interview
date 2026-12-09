@@ -335,7 +335,7 @@ def summarise(a: RootCauseAnalysis) -> str:
     if not a.steps:
         return (
             f"No significant load increase in the last {a.lookback_hours:g} h. "
-            f"Current load {_kw(a.current_kw)} ({a.current_pct:.0f}% of capacity)."
+            f"Load at {a.analysed_at:%H:%M} UTC: {_kw(a.current_kw)} ({a.current_pct:.0f}% of capacity)."
         )
     times = [f"{s.onset:%H:%M}" for s in a.steps]
     when = f"from {times[0]} UTC" if len(times) == 1 else f"in {len(times)} steps, from {_and(times)} UTC"

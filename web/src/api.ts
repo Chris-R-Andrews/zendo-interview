@@ -110,6 +110,80 @@ export interface DeviceSeries {
   points: SeriesPoint[]
 }
 
+export interface DeviceAlert {
+  device_id: number
+  name: string
+  device_type: 'msb' | 'ups' | 'pdu'
+  suite_id: number | null
+  capacity_limit_kw: number
+  current_kw: number | null
+  current_pct: number | null
+  peak_kw: number
+  peak_pct: number
+  peak_at: string
+  minutes_over: number
+  over_now: boolean
+}
+
+export interface RackChange {
+  rack_id: number
+  rack_name: string | null
+  client_name: string | null
+  suite_name: string
+  row: string
+  position: number
+  pdu_name: string | null
+  capacity_kw: number
+  baseline_kw: number
+  current_kw: number
+  change_kw: number
+  share_pct: number | null
+  current_pct_of_capacity: number
+  normal_max_kw: number | null
+  abnormal: boolean
+}
+
+export interface GroupChange {
+  key: string
+  baseline_kw: number
+  current_kw: number
+  change_kw: number
+  share_pct: number | null
+  rack_count: number
+  abnormal_rack_count: number
+}
+
+export interface LoadStep {
+  onset: string
+  change_kw: number
+}
+
+export interface RootCauseAnalysis {
+  device_id: number
+  name: string
+  device_type: string
+  capacity_limit_kw: number
+  analysed_at: string
+  lookback_hours: number
+  steps: LoadStep[]
+  baseline_start: string
+  baseline_end: string
+  current_start: string
+  baseline_kw: number
+  current_kw: number
+  change_kw: number
+  baseline_pct: number
+  current_pct: number
+  abnormal_rack_count: number
+  abnormal_change_kw: number
+  other_change_kw: number
+  summary: string
+  downstream_kind: string | null
+  by_tenant: GroupChange[]
+  by_downstream: GroupChange[]
+  racks: RackChange[]
+}
+
 async function get<T>(path: string): Promise<T> {
   const response = await fetch(path)
   if (!response.ok) throw new Error(`${response.status} ${response.statusText}: ${path}`)
@@ -125,4 +199,10 @@ export const api = {
   live: (deviceId: number) => get<DeviceLive>(`/api/devices/${deviceId}/live`),
   powerTree: (datacenterId: number) =>
     get<PowerNode[]>(`/api/datacenters/${datacenterId}/power-tree`),
+  alerts: (datacenterId: number) => get<DeviceAlert[]>(`/api/datacenters/${datacenterId}/alerts`),
+  rootCause: (deviceId: number, lookbackHours: number, at: string | null) =>
+    get<RootCauseAnalysis>(
+      `/api/devices/${deviceId}/root-cause?lookback_hours=${lookbackHours}` +
+        (at ? `&at=${encodeURIComponent(at)}` : ''),
+    ),
 }

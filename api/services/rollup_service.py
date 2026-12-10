@@ -1,11 +1,9 @@
 """Roll metered rack-PDU load up the power tree.
 
 Only rack PDUs are metered. A PDU's, UPS's or the MSB's load at a given minute is
-the sum of that minute's readings across every rack PDU beneath it. History
-above rack level reads the feeder roll-up (``FeederMinuteLoad``: each PDU's
-per-minute total, kept by the readings store), so a device's history is the
-per-minute total across the PDUs at or beneath it. Live load sums each rack
-PDU's latest raw sample.
+the sum of that minute's readings across every rack PDU beneath it, so history
+is built on one query: the per-minute total across a set of rack PDUs. Live load
+sums each rack PDU's latest raw sample the same way.
 """
 from __future__ import annotations
 
@@ -43,11 +41,9 @@ class RollupService:
             return None
         end = now or utcnow()
         tree = self._tree(device.datacenter_id, self.repo.devices_for_datacenter(device.datacenter_id))
-        start = end - timedelta(hours=hours)
-        if device.id in tree.rack_pdu_ids:
-            minutes = self.repo.load_by_minute({device.id}, start, end)
-        else:
-            minutes = self.repo.feeder_load_by_minute(tree.feeders_under(device.id), start, end)
+        minutes = self.repo.load_by_minute(
+            tree.leaves_under(device.id), end - timedelta(hours=hours), end
+        )
         return DeviceSeries(
             device_id=device.id,
             name=device.name,
@@ -118,7 +114,7 @@ class RollupService:
         # Rack PDUs in one grouped query; everything above them from its roll-up.
         rack_stats = self.repo.rack_pdu_minute_stats(datacenter_id, OVER_FRACTION)
 
-        series = self._rolled_up_by_minute(datacenter_id, tree, [d.id for d in devices])
+        series = self._rolled_up_by_minute(tree, [d.id for d in devices])
 
         summaries = []
         for device in devices:
@@ -135,20 +131,19 @@ class RollupService:
         return summaries
 
     def _rolled_up_by_minute(
-        self, datacenter_id: int, tree: _Tree, device_ids: list[int]
+        self, tree: _Tree, device_ids: list[int]
     ) -> dict[int, dict[datetime, float]]:
-        """Per-minute watts for every device above the rack PDUs: the feeder
-        roll-up for devices that feed rack PDUs directly, in one query; anything
-        higher sums its children."""
-        direct: dict[int, dict[datetime, float]] = defaultdict(dict)
-        for feeder_id, minute, watts in self.repo.feeder_loads(datacenter_id):
-            direct[feeder_id][minute] = watts
+        """Per-minute watts for every device above the rack PDUs. Only devices that
+        feed rack PDUs directly are queried; anything higher sums its children."""
         series: dict[int, dict[datetime, float]] = {}
 
         def roll_up(device_id: int) -> dict[datetime, float]:
             if device_id not in series:
                 children = tree.children.get(device_id, [])
-                total: dict[datetime, float] = defaultdict(float, direct.get(device_id, {}))
+                direct = {c for c in children if c in tree.rack_pdu_ids}
+                total: dict[datetime, float] = defaultdict(float)
+                for minute, watts in self.repo.load_by_minute(direct):
+                    total[minute] += watts
                 for child in children:
                     if child not in tree.rack_pdu_ids:
                         for minute, watts in roll_up(child).items():
@@ -179,18 +174,6 @@ class _Tree:
 
     def parent_of(self) -> dict[int, int]:
         return {child: parent for parent, children in self.children.items() for child in children}
-
-    def feeders_under(self, device_id: int) -> set[int]:
-        """The devices at or beneath ``device_id`` that feed rack PDUs directly:
-        the feeder roll-up's rows for it."""
-        feeders: set[int] = set()
-        stack = [device_id]
-        while stack:
-            children = self.children.get(current := stack.pop(), [])
-            if any(child in self.rack_pdu_ids for child in children):
-                feeders.add(current)
-            stack.extend(child for child in children if child not in self.rack_pdu_ids)
-        return feeders
 
     def leaves_under(self, device_id: int) -> set[int]:
         """The rack PDUs at or beneath ``device_id``."""

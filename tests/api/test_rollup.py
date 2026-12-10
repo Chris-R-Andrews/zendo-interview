@@ -13,7 +13,6 @@ from db.models import (
     PowerSample,
     Suite,
 )
-from db.rollups import rebuild_feeder_rollup
 from lib.clock import utcnow
 
 MSB, PDU_A, PDU_B = 100, 10, 11
@@ -63,8 +62,6 @@ def tree(session_factory, base):
                 )
         session.add(PowerReading(device=racks[1], timestamp=base - timedelta(days=2), watts=10_000))
         session.commit()
-    # Written around ReadingStore, so roll the readings up as it would have.
-    rebuild_feeder_rollup(session_factory.kw["bind"])
 
 
 def series(client, device_id, **params):

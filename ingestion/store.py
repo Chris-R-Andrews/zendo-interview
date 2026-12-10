@@ -10,7 +10,6 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from db.models import PowerReading, PowerSample
-from db.rollups import drop_feeder_rollup_before, refresh_feeder_rollup
 from ingestion.samples import Sample
 
 
@@ -18,10 +17,7 @@ class ReadingStore:
     """Writes samples into ``power_readings`` (per-minute averages, the default) or
     ``power_samples`` (raw telemetry). A sample for a (device, timestamp) that is
     already stored replaces it, so rewriting a stretch of history is just writing
-    it again.
-
-    Writing ``power_readings`` also keeps the feeder roll-up in step (see
-    ``db/rollups.py``), in the same transaction as each batch."""
+    it again."""
 
     def __init__(
         self,
@@ -48,13 +44,6 @@ class ReadingStore:
                     self._upsert,
                     [{"device_id": s.device_id, "timestamp": s.timestamp, "watts": s.watts} for s in batch],
                 )
-                if self._model is PowerReading:
-                    refresh_feeder_rollup(
-                        session,
-                        {s.device_id for s in batch},
-                        min(s.timestamp for s in batch),
-                        max(s.timestamp for s in batch),
-                    )
                 session.commit()
                 written += len(batch)
         return written
@@ -63,14 +52,10 @@ class ReadingStore:
         """Delete everything stamped before ``before``. Returns how many rows."""
         with self._session_factory() as session:
             deleted = session.execute(delete(self._model).where(self._model.timestamp < before)).rowcount
-            if self._model is PowerReading:
-                drop_feeder_rollup_before(session, before)
             session.commit()
         return deleted
 
     def clear(self) -> None:
         with self._session_factory() as session:
             session.execute(delete(self._model))
-            if self._model is PowerReading:
-                drop_feeder_rollup_before(session)
             session.commit()

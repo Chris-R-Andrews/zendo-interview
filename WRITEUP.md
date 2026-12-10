@@ -96,13 +96,14 @@ layering):
 - `GET /api/datacenters/{id}/live-loads` returns every device's load and
   percentage of capacity now, rack PDUs included. The floor plan uses it for its
   warnings.
-- **Performance:**
-  - A per-PDU, per-minute roll-up table (`feeder_minute_loads`) for history
-    above rack level.
-  - Rack readings loaded straight into numpy arrays.
-  - SQLite in WAL mode.
-  - Results: alerts 1.26 s → 0.17 s, MSB chart 0.31 s → 0.04 s, MSB analysis
-    2.75 s → 1.30 s. PDU and UPS analyses take 0.05–0.13 s.
+- **Performance:** two small, contained changes.
+  - The analysis loads rack readings straight into numpy arrays, instead of a
+    Python object per reading (`PowerRepository.readings_by_device`). MSB
+    analysis went from 2.75 s to 1.3 s with identical input.
+  - SQLite runs in WAL mode, so the simulator's writes every minute don't block
+    the API's reads.
+  - PDU and UPS analyses take 0.05–0.14 s. Alerts take about 1.1 s; see
+    "Decisions" for why I left that.
 - `jobs/scenarios.py` and `make scenarios`: the repeatable incidents above. Each
   spike is sized from live load, so they work at any time of day.
 
@@ -112,12 +113,11 @@ both work):
 - The floor plan's analysis highlight and live warnings (`FloorPlan.tsx`).
 - The details panel's link into the analysis.
 
-**Tests:** the suite went from 71 to 110 tests, all passing:
+**Tests:** the suite went from 71 to 104 tests, all passing:
 - unit tests of the analysis on synthetic data
 - one test using the simulator's own load model with a single-tenant spike
 - API tests against a seeded database
 - repository tests
-- roll-up consistency tests
 
 ## Running it
 
@@ -126,9 +126,7 @@ The README's steps work unchanged: `make install`, `make seed`,
 
 - `make scenarios` (with the simulator running) creates the four incidents. It
   can be rerun after restarting the simulator.
-- No new dependencies. The roll-up table is created automatically when the API,
-  simulator or ingester starts, including in a database seeded before it
-  existed (about 1 s).
+- No new dependencies and no schema changes.
 
 ## Decisions and trade-offs
 
@@ -168,19 +166,19 @@ The README's steps work unchanged: `make install`, `make seed`,
 - **Scenarios before code.** I built the incidents first, so every stage was
   checked against a known answer, in the database and in the browser, before
   being trusted.
-- **Keeping the roll-up up to date, and changing provided code.** The roll-up
-  must follow every write, including the simulator's rewrites of past readings
-  when a spike starts in the past.
-  - SQLite triggers kept it exact whatever wrote the data. But at about 30 µs
-    per reading they made the simulator's startup backfill 4× slower (32 s to
-    142 s).
-  - Instead, `ingestion/store.py` (`ReadingStore`, used by both the simulator
-    and the ingester) refreshes the PDU-minutes each batch touched, in the same
-    transaction. That costs about 1 ms per minute of readings.
-  - The cost: readings written any other way need `rebuild_feeder_rollup`. This
-    is documented in the model, in `db/rollups.py` and in the README.
-  - It is the one place I changed the provided ingestion code, and I did it
-    deliberately.
+- **Measured the slow queries, built only the cheap fixes.** I profiled every
+  endpoint. Alerts (1.26 s) and the MSB chart (0.31 s) spend their time in
+  SQLite summing 1.44 M readings. I designed and benchmarked a per-PDU,
+  per-minute roll-up table, which took alerts to 0.17 s and the chart to
+  0.04 s. Then I reverted it.
+  - Keeping it correct meant updating it on every write, including the
+    simulator's rewrites of past readings. SQLite triggers made the simulator's
+    startup backfill 4× slower. Updating it in the provided ingestion code
+    worked, but added a second copy of the data that any other writer could
+    silently leave stale.
+  - At this size, alerts at about 1 s, refreshed every 30 s, are acceptable.
+    The roll-up is the right design at scale (next steps), but not worth that
+    complexity in this slice.
 - **Live floor warnings are a cheap extension.** I measured first: live load
   for all 1,061 devices takes about 40 ms. The warnings are hidden while an
   analysis is highlighted, so its red racks can't be confused with "above
@@ -205,14 +203,15 @@ The README's steps work unchanged: `make install`, `make seed`,
    "a rise at 22:23" into "the rise at 22:23 followed ticket X".
 4. **Analyse the MSB from its UPSs.** At the MSB the smallest detectable step
    (3% of capacity) is 360 kW, so a single-hall incident never registers there,
-   and the analysis takes 1.3 s. Better: find the step in the roll-up's total,
+   and the analysis takes 1.3 s. Better: find the step in the MSB's total,
    attribute it to UPSs, then analyse only the UPS that rose.
 5. **Validate the thresholds on real telemetry.** They may need to be set per
    site. Pin down ramp onsets more precisely too: a ramp is reported a few
    minutes after it starts. Fitting a piecewise-linear model would locate the
    knee.
-6. **Prepare for scale.** At much larger sites or longer windows: roll-ups at
-   coarser intervals, the before/after averages computed in SQL, and a
+6. **Prepare for scale.** At much larger sites or longer windows: the per-PDU
+   roll-up I benchmarked (alerts 1.26 s → 0.17 s), maintained at ingest; coarser
+   intervals for long windows; the before/after averages computed in SQL, and a
    time-series store (for example TimescaleDB continuous aggregates) in place
    of SQLite.
 7. **Frontend tests.** I checked the screens by hand in the browser; the repo
@@ -237,8 +236,9 @@ checked each step before it was committed.
     full?"
   - floor-plan highlighting kept as a stretch goal, then built
   - live warnings for racks as well as cabinets
-  - measure before optimising, and build only the three optimisations worth
-    their cost
+  - measure before optimising; then, on reviewing the whole submission against
+    "a focused slice beats a sprawling one", revert the roll-up the AI had
+    built and keep only the two small fixes
   - leave `pyproject.toml` alone but verify `httpx2` first
   - progress measured rather than trusting the AI's time estimates, which ran
     high

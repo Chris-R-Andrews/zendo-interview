@@ -21,7 +21,6 @@ from db.models import (
     Space,
     Suite,
 )
-from db.rollups import rebuild_feeder_rollup
 from lib.clock import utcnow
 from simulator.model import (
     MeteredRack,
@@ -101,8 +100,6 @@ def seeded(session_factory, end):
             for i, rack in enumerate(racks)
         )
         session.commit()
-        # Written around ReadingStore, so roll the readings up as it would have.
-        rebuild_feeder_rollup(session_factory.kw["bind"])
         return spike
 
 

@@ -13,7 +13,7 @@ import numpy as np
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from db.models import FeederMinuteLoad, PowerConnection, PowerDevice, PowerReading, PowerSample
+from db.models import PowerConnection, PowerDevice, PowerReading, PowerSample
 
 
 @dataclass(frozen=True)
@@ -160,39 +160,26 @@ class PowerRepository:
             np.fromiter(watts, dtype=np.float64, count=len(watts)),
         )
 
-    def feeder_load_by_minute(
-        self, feeder_ids: set[int], start: datetime | None = None, end: datetime | None = None
-    ) -> list[tuple[datetime, float]]:
-        """Total watts across ``feeder_ids`` for each minute in [start, end], from
-        the feeder roll-up: the same totals as ``load_by_minute`` over every rack
-        PDU they feed, from one row per feeder per minute."""
-        if not feeder_ids:
-            return []
-        query = select(FeederMinuteLoad.timestamp, func.sum(FeederMinuteLoad.watts)).where(
-            FeederMinuteLoad.device_id.in_(feeder_ids)
-        )
-        if start is not None:
-            query = query.where(FeederMinuteLoad.timestamp >= start)
-        if end is not None:
-            query = query.where(FeederMinuteLoad.timestamp <= end)
-        rows = self.session.execute(query.group_by(FeederMinuteLoad.timestamp).order_by(FeederMinuteLoad.timestamp))
-        return [(timestamp, watts) for timestamp, watts in rows]
-
-    def feeder_loads(
-        self, datacenter_id: int, start: datetime | None = None, end: datetime | None = None
+    def load_by_minute_per_feeder(
+        self, datacenter_id: int, start: datetime, end: datetime
     ) -> list[tuple[int, datetime, float]]:
-        """Every feeder's (PDU's) watts per minute in [start, end], from the feeder
-        roll-up: (feeder_id, timestamp, watts). Devices above them sum these."""
-        query = (
-            select(FeederMinuteLoad.device_id, FeederMinuteLoad.timestamp, FeederMinuteLoad.watts)
-            .join(PowerDevice, PowerDevice.id == FeederMinuteLoad.device_id)
-            .where(PowerDevice.datacenter_id == datacenter_id)
+        """Total watts per minute for every device that feeds rack PDUs directly
+        (the PDUs), in one grouped query: (feeder_id, timestamp, watts). Devices
+        above them are sums of these."""
+        rack_pdu = select(PowerDevice.id).where(
+            PowerDevice.datacenter_id == datacenter_id, PowerDevice.device_type == "rack_pdu"
         )
-        if start is not None:
-            query = query.where(FeederMinuteLoad.timestamp >= start)
-        if end is not None:
-            query = query.where(FeederMinuteLoad.timestamp <= end)
-        return [(feeder_id, timestamp, watts) for feeder_id, timestamp, watts in self.session.execute(query)]
+        rows = self.session.execute(
+            select(PowerConnection.source_id, PowerReading.timestamp, func.sum(PowerReading.watts))
+            .join(PowerConnection, PowerConnection.target_id == PowerReading.device_id)
+            .where(
+                PowerConnection.target_id.in_(rack_pdu),
+                PowerReading.timestamp >= start,
+                PowerReading.timestamp <= end,
+            )
+            .group_by(PowerConnection.source_id, PowerReading.timestamp)
+        )
+        return [(feeder_id, timestamp, watts) for feeder_id, timestamp, watts in rows]
 
     def latest_samples(
         self, device_ids: set[int], since: datetime

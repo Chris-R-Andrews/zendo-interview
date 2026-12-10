@@ -10,13 +10,13 @@ from api.schemas import Finding, LoadStep, RackChange, RootCauseAnalysis, StepGr
 MAIN_CONTRIBUTORS_SHARE = 0.8
 MAX_NAMED = 2
 NOTABLE_OTHER_CHANGE_KW = 1.0
+NOTABLE_MISSING_READING_PCT = 1.0
 
 
 def summarise(a: RootCauseAnalysis) -> str:
     """A short plain-text summary of the analysis."""
-    if a.steps:
-        return " ".join(_rise_sentences(a))
-    return " ".join(_no_rise_sentences(a))
+    sentences = _rise_sentences(a) if a.steps else _no_rise_sentences(a)
+    return " ".join(sentences + _missing_readings_sentences(a))
 
 
 def findings(a: RootCauseAnalysis) -> list[Finding]:
@@ -32,8 +32,7 @@ def _rise_sentences(a: RootCauseAnalysis) -> list[str]:
     abnormal = _abnormal_racks(a)
     if not abnormal:
         sentences.append(
-            "No rack is outside its normal range: the increase is consistent with routine "
-            "variation across the racks beneath this device."
+            "No rack is above its normal range, so these readings do not single out a source for the increase."
         )
         return sentences
     sentences.append(_abnormal_racks_sentence(a))
@@ -82,6 +81,22 @@ def _no_rise_sentences(a: RootCauseAnalysis) -> list[str]:
     return sentences
 
 
+def _missing_readings_sentences(a: RootCauseAnalysis) -> list[str]:
+    sentences = []
+    if a.racks_not_reporting == 1:
+        sentences.append("1 rack has not reported in the last 10 minutes; its last reading is used.")
+    elif a.racks_not_reporting > 1:
+        sentences.append(
+            f"{a.racks_not_reporting} racks have not reported in the last 10 minutes; their last readings are used."
+        )
+    if a.missing_reading_pct >= NOTABLE_MISSING_READING_PCT:
+        sentences.append(
+            f"{a.missing_reading_pct:.0f}% of readings in the last {a.lookback_hours:g} h are missing; "
+            "gaps are filled with each rack's last reading."
+        )
+    return sentences
+
+
 def _hot_racks_sentence(hot_racks: list[RackChange], hot_rack_pct: float) -> str:
     if len(hot_racks) == 1:
         subject = f"1 rack is above {hot_rack_pct:.0f}% of its own rating"
@@ -115,9 +130,9 @@ def _how_much(a: RootCauseAnalysis) -> Finding:
 def _which_racks(a: RootCauseAnalysis) -> Finding:
     count = a.abnormal_rack_count
     if count == 0:
-        return Finding(label="Cause", value="No rack above normal range", detail="Routine variation across racks")
+        return Finding(label="Contributing racks", value="None above normal range", detail="No single source in these readings")
     return Finding(
-        label="Cause",
+        label="Contributing racks",
         value=f"{count} {'rack' if count == 1 else 'racks'} above normal range",
         detail=f"{_signed_kw(a.abnormal_change_kw)}; other racks {_signed_kw(a.other_change_kw)}",
         alert=True,

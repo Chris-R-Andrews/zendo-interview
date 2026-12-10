@@ -21,8 +21,8 @@ power path and on the floor. For example:
    also has a **Root cause analysis →** link in its details panel.
 2. **Read the findings.** Four labelled facts answer the question: **when**
    the load rose (in up to three steps, each with its tenant and place), **how
-   much**, the **cause** (how many racks are outside their normal range) and
-   **whose and where**. The summary sentence beneath is ready to paste into a
+   much**, the **contributing racks** (how many are above their normal range)
+   and **whose and where**. The summary sentence beneath is ready to paste into a
    ticket. If no rack stands out, it says so. A device can also be full
    without having risen; then the facts say what its load is made of.
 3. **Narrow it down (left).** The racks table, then the load change by tenant
@@ -71,7 +71,8 @@ four repeatable incidents:
   `GET /api/datacenters/{id}/alerts` (devices above 80%).
 - `GET /api/datacenters/{id}/live-loads`, for live warnings on the floor plan.
 - Two performance changes: rack readings load straight into numpy arrays
-  (MSB analysis 2.75 s → 1.3 s), and SQLite runs in WAL mode so the
+  through a raw database cursor (MSB analysis 2.75 s → 1.3 s on this
+  machine; ties that query to SQLite), and SQLite runs in WAL mode so the
   simulator's writes don't block the API.
 - `jobs/scenarios.py` (`make scenarios`): the example incidents, sized from
   live load so they work at any time of day.
@@ -80,9 +81,10 @@ four repeatable incidents:
 floor plan component in a smaller form), live warnings on the floor plan, and
 the link from the details panel.
 
-**Tests:** Python tests went from 71 to 121. They cover the analysis on
+**Tests:** Python tests went from 71 to 127. They cover the analysis on
 synthetic data, a spike from the simulator's own load model (checked at every
-hour of the day), the API on a seeded database, and the new queries. The
+hour of the day), gaps in the readings, the API on a seeded database, and
+the new queries. The
 frontend has 11 new Vitest tests for its logic. `make test` runs both.
 
 ## Running it
@@ -97,8 +99,12 @@ The README's steps work unchanged. Added:
 
 - **Infer the cause from the readings.** Nothing records changes (no
   deployments or work orders), so "which change" means when the load moved
-  and on which racks. I chose a statistical method I can explain line by
-  line, because an operator has to trust it.
+  and on which racks. It shows where the extra load is, not the operational
+  event behind it (a new workload, a batch job, a faulty meter), so the screen
+  says "contributing racks", not "cause". When no rack stands out, it says
+  the readings don't single out a source, rather than guessing. I chose a
+  statistical method I can explain line by line, because an operator has to
+  trust it.
 - **Judge each rack against its own normal range.** The most important
   choice. The simulator adds daily cycles and hourly batch jobs, so ranking
   racks by how much they rose flags noise. Comparing each rack with its own
@@ -114,8 +120,18 @@ The README's steps work unchanged. Added:
   morning climb is joined to the climb and dated hours early), and joining
   steps with no plateau between them. I tried removing each one; each removal
   breaks a test or a scored incident.
-- **The thresholds are fixed and tuned on simulated data** (3% of capacity,
-  99th percentile, 5% of rating). They would need checking on real telemetry.
+- **Missing readings are not zero.** A gap is filled with the rack's last
+  reading, so a rack that pauses and resumes doesn't look like a rise (it
+  did before a review caught it). The summary says when racks have stopped
+  reporting or readings are missing, so a quiet rack isn't mistaken for an
+  idle one.
+- **The thresholds are heuristics tuned on simulated data**: a step is at
+  least 3% of the device's capacity; the baseline is the hour before it; up
+  to 3 steps; a rack's normal range is the 99th percentile of its 10-minute
+  average; it is abnormal at 5% of its rating above that. They are constants
+  at the top of `root_cause.py` and would need checking on real telemetry.
+  Because the step size scales with capacity, a rise clear on a PDU can be
+  too small to register on the MSB.
 - **The answer first, then the evidence.** The findings sit at the top, who
   and why on the left, where and when on the right. Reusing the floor plan
   component as a compact map means the user never has to switch tabs to see
@@ -176,8 +192,8 @@ before it was committed.
   identical output.
 - **Mistakes that review caught:** a query that ignored its datacenter
   argument, tests that depended on the time of day they ran, a test whose
-  assertions only ran under a condition, and a spike dated hours early when
-  it landed on the morning climb.
+  assertions only ran under a condition, a spike dated hours early when it
+  landed on the morning climb, and missing readings counted as zero load.
 
 ## Time spent
 

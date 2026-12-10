@@ -301,7 +301,10 @@ def analyse(
     Rises are only looked for in the last ``lookback_minutes``.
     ``downstream_of`` gives the group a rack belongs to: its UPS, PDU or row."""
     readings = trim_to_reported(readings)
-    loads_kw = np.nan_to_num(readings.loads_kw)
+    # Tap-offs with nothing plugged in never report, so only racks that have reported are checked for gaps.
+    reported = ~np.isnan(readings.loads_kw)
+    reported = reported[reported.any(axis=1)]
+    loads_kw = _fill_gaps(readings.loads_kw)
     total_kw = loads_kw.sum(axis=0)
     min_step_kw = MIN_STEP_FRACTION_OF_CAPACITY * device.capacity_kw
     onsets = find_steps(total_kw, min_step_kw, lookback=lookback_minutes)
@@ -350,6 +353,8 @@ def analyse(
         current_pct=_percent_of(device_current_kw, device.capacity_kw),
         abnormal_rack_count=sum(rack.abnormal for rack in racks),
         hot_rack_pct=HOT_RACK_PCT,
+        racks_not_reporting=int((~reported[:, -CURRENT_PERIOD_MINUTES:].any(axis=1)).sum()),
+        missing_reading_pct=_percent_missing(reported[:, -lookback_minutes:]),
         abnormal_change_kw=round(abnormal_change_kw, 3),
         other_change_kw=round(total_change_kw - abnormal_change_kw, 3),
         summary="",
@@ -359,6 +364,28 @@ def analyse(
         racks=racks,
     )
     return analysis.model_copy(update={"summary": summarise(analysis), "findings": findings(analysis)})
+
+
+def _fill_gaps(loads_kw: np.ndarray) -> np.ndarray:
+    """Fill each rack's missing minutes with its last reading (or, before its
+    first reading, with that first reading). A missing reading is not a load
+    of zero: treating it as zero makes a rack that pauses and resumes look
+    like a rise. A rack with no readings at all counts as zero."""
+    missing = np.isnan(loads_kw)
+    minute = np.arange(loads_kw.shape[1])
+    last_reported = np.maximum.accumulate(np.where(missing, 0, minute), axis=1)
+    filled = np.take_along_axis(loads_kw, last_reported, axis=1)
+    first_reported = np.argmax(~missing, axis=1)
+    first_kw = loads_kw[np.arange(len(loads_kw)), first_reported]
+    still_missing = np.isnan(filled)
+    filled[still_missing] = np.broadcast_to(first_kw[:, None], filled.shape)[still_missing]
+    return np.nan_to_num(filled)
+
+
+def _percent_missing(reported: np.ndarray) -> float:
+    if reported.size == 0:
+        return 0.0
+    return round(100 * (1 - reported.mean()), 1)
 
 
 def _choose_periods(minutes: int, onsets: list[int], lookback_minutes: int) -> _Periods:

@@ -245,8 +245,10 @@ class RootCauseAnalysis(BaseModel):
     current_pct: float
     abnormal_rack_count: int
     hot_rack_pct: float              # the threshold for RackChange.hot
+    racks_not_reporting: int         # racks with no reading in the last 10 minutes
+    missing_reading_pct: float       # of rack-minutes in the lookback; gaps use each rack's last reading
     abnormal_change_kw: float        # the change across racks beyond their normal range
-    other_change_kw: float           # ...and across every other rack (routine variation)
+    other_change_kw: float           # ...and across every other rack
     summary: str
     findings: list[Finding] = []
     downstream_kind: str | None      # what by_downstream groups by: "UPS", "PDU" or "row"

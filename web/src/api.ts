@@ -200,6 +200,8 @@ export interface RootCauseAnalysis {
   current_pct: number
   abnormal_rack_count: number
   hot_rack_pct: number
+  racks_not_reporting: number // no reading in the last 10 minutes; their last reading is used
+  missing_reading_pct: number // of rack-minutes in the lookback; gaps use each rack's last reading
   abnormal_change_kw: number
   other_change_kw: number
   summary: string

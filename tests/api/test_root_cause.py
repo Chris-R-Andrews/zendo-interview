@@ -208,7 +208,7 @@ def test_findings_after_a_rise_say_when_how_much_which_racks_and_whose(four_rack
     contexts, loads = four_racks
     loads[[2, 3], 1350:] += 6.0
     a = run(loads, contexts)
-    assert [f.label for f in a.findings] == ["When", "Rise", "Cause", "Tenant and row"]
+    assert [f.label for f in a.findings] == ["When", "Rise", "Contributing racks", "Tenant and row"]
     assert a.findings[0].value == "22:30 UTC"
     assert a.findings[2].value == "2 racks above normal range" and a.findings[2].alert
 
@@ -294,7 +294,7 @@ def test_a_rack_repeating_its_usual_swing_is_not_abnormal(four_racks):
     assert {r.rack_name for r in a.racks if r.abnormal} == {"RACK-0003", "RACK-0004"}
 
 
-def test_a_rise_with_no_abnormal_rack_is_called_routine(four_racks):
+def test_a_rise_with_no_abnormal_rack_names_no_source(four_racks):
     contexts, loads = four_racks
     # Every rack runs the same batch job for the last 20 minutes of every hour:
     # the device steps up as they start, but each rack is doing what it always does.
@@ -303,7 +303,9 @@ def test_a_rise_with_no_abnormal_rack_is_called_routine(four_racks):
     a = run(loads, contexts)
     assert [s.onset for s in a.steps] == [START + timedelta(minutes=DAY - 20)]
     assert not any(r.abnormal for r in a.racks)
-    assert "No rack is outside its normal range" in a.summary
+    assert "these readings do not single out a source for the increase" in a.summary
+    assert "routine" not in a.summary
+    assert (a.findings[2].label, a.findings[2].value) == ("Contributing racks", "None above normal range")
 
 
 def test_simulated_tenant_spike_on_a_shared_pdu_is_traced_to_that_tenant():
@@ -331,3 +333,60 @@ def test_simulated_tenant_spike_on_a_shared_pdu_is_traced_to_that_tenant():
     assert {r.rack_id for r in a.racks if r.abnormal} == spike.device_ids
     assert a.by_tenant[0].key == "Helix AI"
     assert "Helix AI" in a.summary
+
+
+def test_a_gap_in_one_racks_readings_is_not_a_rise(four_racks):
+    """A rack that stops reporting for a while and comes back at the same load
+    did not rise: a missing reading is not a reading of zero."""
+    contexts, loads = four_racks
+    loads[0, 1300:1380] = np.nan
+    a = run(loads, contexts, capacity=100.0)  # the rack's 8 kW is a step on this device
+    assert a.steps == []
+    assert not any(r.abnormal for r in a.racks)
+    assert a.change_kw == pytest.approx(0, abs=0.5)
+
+
+def test_a_gap_during_the_baseline_does_not_make_a_rack_look_risen(four_racks):
+    contexts, loads = four_racks
+    loads[0, 1260:1330] = np.nan  # Helix's rack is silent through the baseline hour
+    loads[[2, 3], 1350:] += 6.0
+    a = run(loads, contexts)
+    assert [s.onset for s in a.steps] == [START + timedelta(minutes=1350)]
+    assert {r.rack_name for r in a.racks if r.abnormal} == {"RACK-0003", "RACK-0004"}
+    helix = next(g for g in a.by_tenant if g.key == "Helix AI")
+    assert helix.change_kw == pytest.approx(0, abs=0.5)
+
+
+def test_a_rack_that_has_stopped_reporting_is_reported(four_racks):
+    contexts, loads = four_racks
+    loads[1, DAY - 30:] = np.nan
+    a = run(loads, contexts)
+    assert a.steps == []
+    assert a.racks_not_reporting == 1
+    assert "1 rack has not reported in the last 10 minutes; its last reading is used." in a.summary
+
+
+def test_a_measured_zero_is_kept_as_zero(four_racks):
+    """A rack that really draws nothing is different from one that is silent."""
+    contexts, loads = four_racks
+    loads[0, : DAY - 60] = 0.0  # powered on an hour ago
+    a = run(loads, contexts)
+    assert a.racks_not_reporting == 0
+    assert a.change_kw > 5
+
+
+def test_many_missing_readings_are_reported(four_racks):
+    contexts, loads = four_racks
+    loads[2, DAY - 120: DAY - 60] = np.nan  # an hour of one rack's last 6 h: 4% of readings
+    a = run(loads, contexts)
+    assert a.missing_reading_pct == pytest.approx(4.2, abs=0.1)
+    assert "4% of readings in the last 6 h are missing" in a.summary
+
+
+def test_a_rise_too_small_for_a_large_device_is_not_a_step(four_racks):
+    """The smallest step is 3% of the device's capacity, so a rise that is
+    clear on a PDU can be too small to register on the UPS or MSB above it."""
+    contexts, loads = four_racks
+    loads[[2, 3], 1350:] += 6.0  # 12 kW: a step on a 300 kW PDU
+    assert run(loads, contexts, capacity=300.0).steps
+    assert run(loads, contexts, capacity=1000.0).steps == []  # 3% is 30 kW

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from api.schemas import Finding, RackChange, RootCauseAnalysis
+from api.schemas import Finding, LoadStep, RackChange, RootCauseAnalysis
 
 DOMINANT_TENANT_SHARE = 0.8
 MAX_NAMED = 2
@@ -46,12 +46,11 @@ def _rise_sentences(a: RootCauseAnalysis) -> list[str]:
 
 
 def _when_and_how_much_sentence(a: RootCauseAnalysis) -> str:
-    times = [f"{step.onset:%H:%M}" for step in a.steps]
-    if len(times) == 1:
-        when = f"from {times[0]} UTC"
-    else:
-        when = f"in {len(times)} steps, from {_join_with_and(times)} UTC"
-    return f"Load increased {_kw(a.change_kw)} ({a.baseline_pct:.0f}% → {a.current_pct:.0f}% of capacity) {when}."
+    how_much = f"Load increased {_kw(a.change_kw)} ({a.baseline_pct:.0f}% → {a.current_pct:.0f}% of capacity)"
+    if len(a.steps) == 1:
+        return f"{how_much} from {a.steps[0].onset:%H:%M} UTC."
+    each_step = [f"{_signed_kw(step.change_kw)} from {step.onset:%H:%M} UTC{_whose_step(step)}" for step in a.steps]
+    return f"{how_much} in {len(a.steps)} steps: {_join_with_and(each_step)}."
 
 
 def _abnormal_racks_sentence(a: RootCauseAnalysis) -> str:
@@ -100,7 +99,7 @@ def _when(a: RootCauseAnalysis) -> Finding:
     if len(a.steps) == 1:
         baseline = f"{a.baseline_start:%H:%M}–{a.baseline_end:%H:%M}"
         return Finding(label="When", value=f"{first_onset} UTC", detail=f"Baseline {baseline}")
-    each_step = [f"{_signed_kw(step.change_kw)} at {step.onset:%H:%M}" for step in a.steps]
+    each_step = [f"{_signed_kw(step.change_kw)} at {step.onset:%H:%M}{_whose_step(step)}" for step in a.steps]
     return Finding(
         label="When", value=f"{len(a.steps)} steps from {first_onset} UTC", detail=", ".join(each_step)
     )
@@ -173,6 +172,23 @@ def _largest_place_and_hot_racks(a: RootCauseAnalysis) -> Finding:
         detail=f"{largest.load_share_pct:.0f}% of the load · {hot_text}",
         alert=hot_count > 0,
     )
+
+
+def _whose_step(step: LoadStep) -> str:
+    """The tenants behind one step, in brackets, e.g. " (Helix AI)": the fewest
+    tenants that together make up 80% of the step's rise. Empty if none rose."""
+    rises = [change for change in step.by_tenant if change.change_kw > 0]
+    total_rise_kw = sum(change.change_kw for change in rises)
+    if total_rise_kw <= 0:
+        return ""
+    named = []
+    covered_kw = 0.0
+    for change in rises:
+        named.append(change.tenant)
+        covered_kw += change.change_kw
+        if covered_kw >= DOMINANT_TENANT_SHARE * total_rise_kw:
+            break
+    return f" ({_names_or_count(named, 'tenants')})"
 
 
 def _responsible_tenants(a: RootCauseAnalysis) -> str:

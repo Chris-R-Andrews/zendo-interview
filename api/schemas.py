@@ -199,10 +199,17 @@ class GroupChange(BaseModel):
     abnormal_rack_count: int
 
 
+class TenantChange(BaseModel):
+    tenant: str
+    change_kw: float
+
+
 class LoadStep(BaseModel):
-    """A rise in the device's load: when it started and by how much."""
+    """A rise in the device's load: when it started, by how much, and how much
+    of it came from each tenant."""
     onset: datetime                  # UTC
     change_kw: float
+    by_tenant: list[TenantChange] = []   # largest rise first; adds up to change_kw
 
 
 class Finding(BaseModel):

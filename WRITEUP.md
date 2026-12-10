@@ -101,7 +101,10 @@ layering):
      from the simulator's daily cycles and hourly batch jobs, which a "largest
      rise" ranking mistakes for causes.
   4. **Grouping and summary.** Racks are grouped by tenant and by the next level
-     down: UPS for the MSB, PDU for a UPS, row for a PDU. Each group carries its
+     down: UPS for the MSB, PDU for a UPS, row for a PDU. When the load rose in
+     more than one step, each step is also split by tenant, measured from just
+     before it to just before the next, so the summary says which tenant
+     caused which step. Each group carries its
      share of the rise and its share of current load. The summary and the four
      findings shown above it are built from those groups, in one place
      (`root_cause_findings.py`): from the rise when there is one, otherwise
@@ -130,7 +133,7 @@ both work):
   same component draws the compact map on the analysis screen.
 - The details panel's link into the analysis.
 
-**Tests:** the suite went from 71 to 120 tests, all passing:
+**Tests:** the suite went from 71 to 121 tests, all passing:
 - unit tests of the analysis on synthetic data
 - one test using the simulator's own load model with a single-tenant spike
 - API tests against a seeded database
@@ -261,11 +264,9 @@ The README's steps work unchanged: `make install`, `make seed`,
 
 ## What I'd do next
 
-1. **Alert on racks over their own rating, and say which tenant caused each
-   step.** A single rack at 112% of its rating is invisible at its PDU (2% of
-   300 kW) and not in the alert list, although the floor plan shows it red. And
-   when two tenants cause two steps, the summary names both but not which step
-   was whose.
+1. **Alert on racks over their own rating.** A single rack at 112% of its
+   rating is invisible at its PDU (2% of 300 kW) and not in the alert list,
+   although the floor plan shows it red.
 2. **Compare tenants with their contracts.** `client_contracts` holds each
    tenant's contracted power per hall. "Nimbus Systems is 40 kW over its
    contracted 200 kW in Hall B" is a strong, actionable "why", and the data is

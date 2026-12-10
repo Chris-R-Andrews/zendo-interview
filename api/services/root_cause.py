@@ -22,7 +22,7 @@ import numpy as np
 
 from api.repositories.power_repository import ReadingColumns
 from api.repositories.rack_repository import RackContext
-from api.schemas import GroupChange, LoadStep, RackChange, RootCauseAnalysis
+from api.schemas import GroupChange, LoadStep, RackChange, RootCauseAnalysis, TenantChange
 from api.services.root_cause_findings import findings, summarise
 
 CURRENT_PERIOD_MINUTES = 10
@@ -241,14 +241,22 @@ def _still_rising_between(total_kw: np.ndarray, earlier: int, later: int, min_st
 
 def _level_before(total_kw: np.ndarray, onset: int) -> float:
     """The average load over the few minutes before ``onset``."""
-    return float(total_kw[max(0, onset - CURRENT_PERIOD_MINUTES):onset].mean())
+    return float(total_kw[_minutes_before(onset)].mean())
 
 
 def _level_reached(total_kw: np.ndarray, onset: int, next_onset: int | None) -> float:
     """The average load over the last few minutes before the next step, or
     before now if this is the latest step."""
-    end = next_onset if next_onset is not None else len(total_kw)
-    return float(total_kw[max(onset, end - CURRENT_PERIOD_MINUTES):end].mean())
+    return float(total_kw[_minutes_reached(onset, next_onset, len(total_kw))].mean())
+
+
+def _minutes_before(onset: int) -> slice:
+    return slice(max(0, onset - CURRENT_PERIOD_MINUTES), onset)
+
+
+def _minutes_reached(onset: int, next_onset: int | None, minutes: int) -> slice:
+    end = next_onset if next_onset is not None else minutes
+    return slice(max(onset, end - CURRENT_PERIOD_MINUTES), end)
 
 
 def _rolling_mean(values: np.ndarray, width: int) -> np.ndarray:
@@ -329,7 +337,7 @@ def analyse(
         capacity_limit_kw=device.capacity_kw,
         analysed_at=readings.time_at(readings.minutes - 1),
         lookback_hours=round(lookback_minutes / 60, 2),
-        steps=_load_steps(total_kw, onsets, readings),
+        steps=_load_steps(loads_kw, onsets, readings, contexts),
         baseline_start=readings.time_at(periods.baseline_start),
         baseline_end=readings.time_at(periods.baseline_end),
         current_start=readings.time_at(periods.current_start),
@@ -475,13 +483,44 @@ def _group_change(
     )
 
 
-def _load_steps(total_kw: np.ndarray, onsets: list[int], readings: Readings) -> list[LoadStep]:
+def _load_steps(
+    loads_kw: np.ndarray, onsets: list[int], readings: Readings, contexts: dict[int, RackContext]
+) -> list[LoadStep]:
+    """Each step's rise, measured from just before it to just before the next
+    step (or now), and how much of it came from each tenant."""
+    total_kw = loads_kw.sum(axis=0)
     steps = []
     for index, onset in enumerate(onsets):
         next_onset = onsets[index + 1] if index + 1 < len(onsets) else None
         rise_kw = _level_reached(total_kw, onset, next_onset) - _level_before(total_kw, onset)
-        steps.append(LoadStep(onset=readings.time_at(onset), change_kw=round(rise_kw, 3)))
+        steps.append(
+            LoadStep(
+                onset=readings.time_at(onset),
+                change_kw=round(rise_kw, 3),
+                by_tenant=_step_change_by_tenant(loads_kw, onset, next_onset, readings, contexts),
+            )
+        )
     return steps
+
+
+def _step_change_by_tenant(
+    loads_kw: np.ndarray,
+    onset: int,
+    next_onset: int | None,
+    readings: Readings,
+    contexts: dict[int, RackContext],
+) -> list[TenantChange]:
+    """How much each tenant's racks changed over one step, largest rise first."""
+    before_kw = loads_kw[:, _minutes_before(onset)].mean(axis=1)
+    reached_kw = loads_kw[:, _minutes_reached(onset, next_onset, readings.minutes)].mean(axis=1)
+    change_by_tenant: dict[str, float] = defaultdict(float)
+    for row, rack_pdu_id in enumerate(readings.rack_pdu_ids):
+        context = contexts.get(rack_pdu_id)
+        if context is None:
+            continue
+        change_by_tenant[context.client_name or "Unassigned"] += float(reached_kw[row] - before_kw[row])
+    changes = [TenantChange(tenant=tenant, change_kw=round(kw, 3)) for tenant, kw in change_by_tenant.items()]
+    return sorted(changes, key=attrgetter("change_kw"), reverse=True)
 
 
 def _share_of_rise(part_kw: float, rise_kw: float) -> float | None:

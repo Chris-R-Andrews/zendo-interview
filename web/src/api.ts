@@ -161,15 +161,16 @@ export interface GroupChange {
   abnormal_rack_count: number
 }
 
-export interface TenantChange {
-  tenant: string
+export interface StepGroupChange {
+  key: string
   change_kw: number
 }
 
 export interface LoadStep {
   onset: string
   change_kw: number
-  by_tenant: TenantChange[] // largest rise first
+  by_tenant: StepGroupChange[] // largest rise first
+  by_downstream: StepGroupChange[]
 }
 
 /** One of the key results shown at the top of the analysis. */

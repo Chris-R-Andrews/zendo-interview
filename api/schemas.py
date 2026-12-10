@@ -199,17 +199,19 @@ class GroupChange(BaseModel):
     abnormal_rack_count: int
 
 
-class TenantChange(BaseModel):
-    tenant: str
+class StepGroupChange(BaseModel):
+    """How much one tenant's or one group's racks changed over a step."""
+    key: str
     change_kw: float
 
 
 class LoadStep(BaseModel):
     """A rise in the device's load: when it started, by how much, and how much
-    of it came from each tenant."""
+    of it came from each tenant and each group below the device."""
     onset: datetime                  # UTC
     change_kw: float
-    by_tenant: list[TenantChange] = []   # largest rise first; adds up to change_kw
+    by_tenant: list[StepGroupChange] = []       # largest rise first; adds up to change_kw
+    by_downstream: list[StepGroupChange] = []   # grouped as RootCauseAnalysis.by_downstream
 
 
 class Finding(BaseModel):

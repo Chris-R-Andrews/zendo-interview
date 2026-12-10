@@ -212,19 +212,19 @@ def test_findings_after_a_rise_say_when_how_much_which_racks_and_whose(four_rack
     assert a.findings[2].value == "2 racks above normal range" and a.findings[2].alert
 
 
-def test_each_step_is_traced_to_the_tenant_that_caused_it(four_racks):
+def test_each_step_is_traced_to_the_tenant_and_row_that_caused_it(four_racks):
     contexts, loads = four_racks
-    loads[[0, 1], 1200:] += 6.0  # Helix AI's racks
-    loads[[2, 3], 1320:] += 6.0  # then Nimbus Systems' racks, two hours later
+    loads[[0, 1], 1200:] += 6.0  # Helix AI's racks, in row AA
+    loads[[2, 3], 1320:] += 6.0  # then Nimbus Systems' racks, in row AB, two hours later
     a = run(loads, contexts)
     first, second = a.steps
-    assert first.by_tenant[0].tenant == "Helix AI"
-    assert second.by_tenant[0].tenant == "Nimbus Systems"
+    assert (first.by_tenant[0].key, first.by_downstream[0].key) == ("Helix AI", "Hall B row AA")
+    assert (second.by_tenant[0].key, second.by_downstream[0].key) == ("Nimbus Systems", "Hall B row AB")
     assert sum(t.change_kw for t in second.by_tenant) == pytest.approx(second.change_kw, abs=0.01)
-    assert re.search(r"in 2 steps: \+1\d\.\d kW from 20:00 UTC \(Helix AI\) and "
-                     r"\+1\d\.\d kW from 22:00 UTC \(Nimbus Systems\)\.", a.summary)
-    assert re.fullmatch(r"\+1\d\.\d kW at 20:00 \(Helix AI\), \+1\d\.\d kW at 22:00 \(Nimbus Systems\)",
-                        a.findings[0].detail)
+    assert re.search(r"in 2 steps: \+1\d\.\d kW from 20:00 UTC \(Helix AI, Hall B row AA\) and "
+                     r"\+1\d\.\d kW from 22:00 UTC \(Nimbus Systems, Hall B row AB\)\.", a.summary)
+    assert re.fullmatch(r"\+1\d\.\d kW at 20:00 \(Helix AI, Hall B row AA\), "
+                        r"\+1\d\.\d kW at 22:00 \(Nimbus Systems, Hall B row AB\)", a.findings[0].detail)
 
 
 def test_rack_changes_add_up_to_the_device_change(four_racks):

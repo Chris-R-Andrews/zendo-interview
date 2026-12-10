@@ -102,9 +102,9 @@ layering):
      rise" ranking mistakes for causes.
   4. **Grouping and summary.** Racks are grouped by tenant and by the next level
      down: UPS for the MSB, PDU for a UPS, row for a PDU. When the load rose in
-     more than one step, each step is also split by tenant, measured from just
-     before it to just before the next, so the summary says which tenant
-     caused which step. Each group carries its
+     more than one step, each step is also split by tenant and by that next
+     level down, measured from just before it to just before the next, so the
+     summary says which tenant and which PDU or row caused which step. Each group carries its
      share of the rise and its share of current load. The summary and the four
      findings shown above it are built from those groups, in one place
      (`root_cause_findings.py`): from the rise when there is one, otherwise

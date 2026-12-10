@@ -10,7 +10,6 @@ from api.schemas import Finding, LoadStep, RackChange, RootCauseAnalysis, StepGr
 DOMINANT_TENANT_SHARE = 0.8
 MAX_NAMED = 2
 NOTABLE_OTHER_CHANGE_KW = 1.0
-HOT_RACK_PCT = 80.0
 
 
 def summarise(a: RootCauseAnalysis) -> str:
@@ -79,15 +78,15 @@ def _no_rise_sentences(a: RootCauseAnalysis) -> list[str]:
         sentences.append(f"Largest {a.downstream_kind}: {largest.key}, {largest.load_share_pct:.0f}% of the load.")
     hot_racks = _hot_racks(a)
     if hot_racks:
-        sentences.append(_hot_racks_sentence(hot_racks))
+        sentences.append(_hot_racks_sentence(hot_racks, a.hot_rack_pct))
     return sentences
 
 
-def _hot_racks_sentence(hot_racks: list[RackChange]) -> str:
+def _hot_racks_sentence(hot_racks: list[RackChange], hot_rack_pct: float) -> str:
     if len(hot_racks) == 1:
-        subject = f"1 rack is above {HOT_RACK_PCT:.0f}% of its own rating"
+        subject = f"1 rack is above {hot_rack_pct:.0f}% of its own rating"
     else:
-        subject = f"{len(hot_racks)} racks are above {HOT_RACK_PCT:.0f}% of their own rating"
+        subject = f"{len(hot_racks)} racks are above {hot_rack_pct:.0f}% of their own rating"
     if len(hot_racks) > MAX_NAMED:
         return f"{subject}."
     names = [rack.rack_name or f"rack {rack.rack_id}" for rack in hot_racks]
@@ -160,10 +159,10 @@ def _largest_tenant(a: RootCauseAnalysis) -> Finding:
 
 def _largest_place_and_hot_racks(a: RootCauseAnalysis) -> Finding:
     hot_count = len(_hot_racks(a))
-    hot_text = f"{hot_count} {'rack' if hot_count == 1 else 'racks'} above {HOT_RACK_PCT:.0f}% of rating"
+    hot_text = f"{hot_count} {'rack' if hot_count == 1 else 'racks'} above {a.hot_rack_pct:.0f}% of rating"
     if not a.by_downstream:
         return Finding(
-            label=f"Racks above {HOT_RACK_PCT:.0f}% of rating", value=str(hot_count), detail="", alert=hot_count > 0
+            label=f"Racks above {a.hot_rack_pct:.0f}% of rating", value=str(hot_count), detail="", alert=hot_count > 0
         )
     largest = a.by_downstream[0]
     return Finding(
@@ -238,7 +237,7 @@ def _abnormal_racks(a: RootCauseAnalysis) -> list[RackChange]:
 
 
 def _hot_racks(a: RootCauseAnalysis) -> list[RackChange]:
-    return [rack for rack in a.racks if rack.current_pct_of_capacity > HOT_RACK_PCT]
+    return [rack for rack in a.racks if rack.hot]
 
 
 def _tenant_of(rack: RackChange) -> str:

@@ -185,6 +185,7 @@ class RackChange(BaseModel):
     current_pct_of_capacity: float
     normal_max_kw: float | None      # top of the rack's normal range before the change
     abnormal: bool                   # rose beyond its normal range
+    hot: bool                        # above RootCauseAnalysis.hot_rack_pct of its own rating
 
 
 class GroupChange(BaseModel):
@@ -243,6 +244,7 @@ class RootCauseAnalysis(BaseModel):
     baseline_pct: float
     current_pct: float
     abnormal_rack_count: int
+    hot_rack_pct: float              # the threshold for RackChange.hot
     abnormal_change_kw: float        # the change across racks beyond their normal range
     other_change_kw: float           # ...and across every other rack (routine variation)
     summary: str

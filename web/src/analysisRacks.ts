@@ -1,17 +1,16 @@
 import type { RackChange, RootCauseAnalysis } from './api'
 
-export const HOT_RACK_PCT = 80
 const DEFAULT_RACK_ROWS = 10
 
 export const hasRise = (analysis: RootCauseAnalysis) => analysis.steps.length > 0
 
 /** The racks to highlight. After a rise, racks above their normal range.
- * Without a rise, racks above 80% of their own rating. */
+ * Without a rise, racks the API marks as hot (above 80% of their own rating). */
 export function pickedRacks(analysis: RootCauseAnalysis): RackChange[] {
   if (hasRise(analysis)) {
     return analysis.racks.filter((rack) => rack.abnormal)
   }
-  return analysis.racks.filter((rack) => rack.current_pct_of_capacity > HOT_RACK_PCT)
+  return analysis.racks.filter((rack) => rack.hot)
 }
 
 /** The racks to list in the table: all racks if `showAll`, otherwise the ten

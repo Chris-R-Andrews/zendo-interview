@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { AnalysisChart } from './AnalysisChart'
 import { api, type DatacenterFloor, type DeviceAlert, type RootCauseAnalysis } from './api'
-import { HOT_RACK_PCT, hasRise, pickedRacks, shownRacks } from './analysisRacks'
+import { hasRise, pickedRacks, shownRacks } from './analysisRacks'
 import { Breakdown } from './Breakdown'
 import { AlertList, DevicePicker } from './DeviceList'
 import { Findings } from './Findings'
@@ -289,7 +289,7 @@ function FloorMapPanel({
         />
       )}
       <p className="muted chart-legend">
-        <span className="legend-swatch picked" /> {rose ? 'Above normal range' : `Above ${HOT_RACK_PCT}% of own rating`}
+        <span className="legend-swatch picked" /> {rose ? 'Above normal range' : `Above ${analysis.hot_rack_pct}% of own rating`}
         <span className="legend-swatch fed" /> Fed by {analysis.name}
       </p>
     </div>

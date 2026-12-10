@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { RackChange, RootCauseAnalysis } from './api'
-import { HOT_RACK_PCT, hasRise, pickedRacks, shownRacks } from './analysisRacks'
+import { hasRise, pickedRacks, shownRacks } from './analysisRacks'
 import { fmtDeltaKw, fmtKw, fmtShareOfRise } from './format'
 
 /** The rack highlighted in both the table and the map: the one under the mouse,
@@ -90,7 +90,7 @@ function tableCaption(analysis: RootCauseAnalysis, shownCount: number, showAll: 
 
   const picked = pickedRacks(analysis).length
   if (picked > 0) {
-    const reason = rose ? 'above their normal range' : `above ${HOT_RACK_PCT}% of their rating`
+    const reason = rose ? 'above their normal range' : `above ${analysis.hot_rack_pct}% of their rating`
     const truncated = picked > shownCount ? `; largest ${shownCount} shown` : ''
     return `${picked} of ${total} racks ${reason}${truncated}`
   }

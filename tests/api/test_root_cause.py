@@ -258,6 +258,7 @@ def test_no_rise_explains_what_makes_up_the_load(four_racks):
     assert "Current load by tenant: Nimbus Systems 65%, Helix AI 35%." in a.summary
     assert "Largest row: Hall B row AB, 65% of the load." in a.summary
     assert "2 racks are above 80% of their own rating: RACK-0003 and RACK-0004." in a.summary
+    assert {r.rack_name for r in a.racks if r.hot} == {"RACK-0003", "RACK-0004"}
     assert [f.label for f in a.findings] == ["Rise", "Load at 23:59 UTC", "Largest tenant", "Largest row"]
     assert a.findings[3].detail == "65% of the load · 2 racks above 80% of rating" and a.findings[3].alert
 

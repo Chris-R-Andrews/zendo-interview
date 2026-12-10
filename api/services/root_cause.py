@@ -38,6 +38,7 @@ JUMP_START_FRACTION_OF_STEP = 0.1
 NORMAL_RANGE_PERCENTILE = 99
 ABNORMAL_MARGIN_FRACTION_OF_RATING = 0.05
 SMALLEST_RISE_GIVEN_SHARES_KW = 0.05
+HOT_RACK_PCT = 80.0
 
 
 @dataclass(frozen=True)
@@ -347,6 +348,7 @@ def analyse(
         baseline_pct=_percent_of(device_baseline_kw, device.capacity_kw),
         current_pct=_percent_of(device_current_kw, device.capacity_kw),
         abnormal_rack_count=sum(rack.abnormal for rack in racks),
+        hot_rack_pct=HOT_RACK_PCT,
         abnormal_change_kw=round(abnormal_change_kw, 3),
         other_change_kw=round(total_change_kw - abnormal_change_kw, 3),
         summary="",
@@ -436,6 +438,7 @@ def _rack_change(
         current_pct_of_capacity=_percent_of(current_kw, capacity_kw),
         normal_max_kw=None if normal_max_kw is None else round(normal_max_kw, 3),
         abnormal=_is_abnormal(current_kw, change_kw, normal_max_kw, capacity_kw),
+        hot=_percent_of(current_kw, capacity_kw) > HOT_RACK_PCT,
     )
 
 

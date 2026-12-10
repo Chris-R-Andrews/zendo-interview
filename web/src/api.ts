@@ -148,6 +148,7 @@ export interface RackChange {
   current_pct_of_capacity: number
   normal_max_kw: number | null
   abnormal: boolean
+  hot: boolean // above hot_rack_pct of its own rating
 }
 
 export interface GroupChange {
@@ -198,6 +199,7 @@ export interface RootCauseAnalysis {
   baseline_pct: number
   current_pct: number
   abnormal_rack_count: number
+  hot_rack_pct: number
   abnormal_change_kw: number
   other_change_kw: number
   summary: string

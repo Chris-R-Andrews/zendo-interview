@@ -140,13 +140,9 @@ function Analysis({
         <div className="rca-column">
           <RackTable analysis={loaded} showAll={showAllRacks} onShowAll={setShowAllRacks} focus={rackFocus} />
           <div className="rca-groups">
-            <Breakdown title={`${rose ? 'Contribution' : 'Load'} by tenant`} groups={loaded.by_tenant} rose={rose} />
+            <Breakdown groupedBy="tenant" groups={loaded.by_tenant} rose={rose} />
             {loaded.downstream_kind && (
-              <Breakdown
-                title={`${rose ? 'Contribution' : 'Load'} by ${loaded.downstream_kind}`}
-                groups={loaded.by_downstream}
-                rose={rose}
-              />
+              <Breakdown groupedBy={loaded.downstream_kind} groups={loaded.by_downstream} rose={rose} />
             )}
           </div>
         </div>

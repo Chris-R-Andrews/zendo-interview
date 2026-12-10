@@ -23,7 +23,8 @@ export function RackTable({
   onShowAll: (showAll: boolean) => void
   focus: RackFocus
 }) {
-  const rose = hasRise(analysis)
+  const showShare = hasRise(analysis)
+  const labels = tableLabels(analysis)
   const shown = shownRacks(analysis, showAll)
   const spansPdus = analysis.device_type === 'msb' || analysis.device_type === 'ups'
   const singleSuite = onlySuite(analysis.racks)
@@ -31,9 +32,9 @@ export function RackTable({
   return (
     <div className="panel">
       <div className="panel-header">
-        <h3>{rose ? 'Contributing racks' : 'Racks by current load'}</h3>
+        <h3>{labels.title}</h3>
         <span className="muted">
-          {tableCaption(analysis, shown.length, showAll)}
+          {tableCaption(analysis, labels, shown.length, showAll)}
           {canToggle && (
             <button className="link-button" onClick={() => onShowAll(!showAll)}>
               {showAll ? 'Show fewer' : `Show all ${analysis.racks.length}`}
@@ -51,7 +52,7 @@ export function RackTable({
               {spansPdus && <th>PDU</th>}
               <th className="num">Baseline → current</th>
               <th className="num">Change</th>
-              {rose && <th className="num">Share</th>}
+              {showShare && <th className="num">Share</th>}
               <th className="num" title="Current load against the rack PDU's rating">
                 Of rating
               </th>
@@ -62,7 +63,7 @@ export function RackTable({
               <RackRow
                 key={rack.rack_id}
                 rack={rack}
-                rose={rose}
+                showShare={showShare}
                 showSuite={singleSuite === null}
                 showPdu={spansPdus}
                 focus={focus}
@@ -72,7 +73,7 @@ export function RackTable({
         </table>
       </div>
       <p className="muted chart-legend">
-        {rose && (
+        {showShare && (
           <>
             <span className="legend-swatch marker" /> Above normal range ·{' '}
           </>
@@ -83,19 +84,42 @@ export function RackTable({
   )
 }
 
-function tableCaption(analysis: RootCauseAnalysis, shownCount: number, showAll: boolean) {
-  const rose = hasRise(analysis)
+interface TableLabels {
+  title: string
+  sortedBy: string
+  pickedReason: string
+  nonePicked: string
+}
+
+/** The table's wording: after a rise it lists the racks that changed most,
+ * otherwise the racks with the most load. */
+function tableLabels(analysis: RootCauseAnalysis): TableLabels {
+  if (hasRise(analysis)) {
+    return {
+      title: 'Contributing racks',
+      sortedBy: 'change',
+      pickedReason: 'above their normal range',
+      nonePicked: '; none above their normal range',
+    }
+  }
+  return {
+    title: 'Racks by current load',
+    sortedBy: 'load',
+    pickedReason: `above ${analysis.hot_rack_pct}% of their rating`,
+    nonePicked: '',
+  }
+}
+
+function tableCaption(analysis: RootCauseAnalysis, labels: TableLabels, shownCount: number, showAll: boolean) {
   const total = analysis.racks.length
-  if (showAll) return `All ${total} racks, largest ${rose ? 'change' : 'load'} first`
+  if (showAll) return `All ${total} racks, largest ${labels.sortedBy} first`
 
   const picked = pickedRacks(analysis).length
   if (picked > 0) {
-    const reason = rose ? 'above their normal range' : `above ${analysis.hot_rack_pct}% of their rating`
     const truncated = picked > shownCount ? `; largest ${shownCount} shown` : ''
-    return `${picked} of ${total} racks ${reason}${truncated}`
+    return `${picked} of ${total} racks ${labels.pickedReason}${truncated}`
   }
-  if (rose) return `Largest ${shownCount} changes of ${total}; none above their normal range`
-  return `Largest ${shownCount} loads of ${total} racks`
+  return `Largest ${shownCount} ${labels.sortedBy}s of ${total} racks${labels.nonePicked}`
 }
 
 /** The hall name if all racks are in the same hall, otherwise null. */
@@ -106,13 +130,13 @@ function onlySuite(racks: RackChange[]): string | null {
 
 function RackRow({
   rack,
-  rose,
+  showShare,
   showSuite,
   showPdu,
   focus,
 }: {
   rack: RackChange
-  rose: boolean
+  showShare: boolean
   showSuite: boolean
   showPdu: boolean
   focus: RackFocus
@@ -146,7 +170,7 @@ function RackRow({
         {rack.baseline_kw.toFixed(1)} → {fmtKw(rack.current_kw)}
       </td>
       <td className="num">{fmtDeltaKw(rack.change_kw)}</td>
-      {rose && <td className="num muted">{fmtShareOfRise(rack.share_pct, rack.change_kw)}</td>}
+      {showShare && <td className="num muted">{fmtShareOfRise(rack.share_pct, rack.change_kw)}</td>}
       <td
         className={`num${rack.current_pct_of_capacity > 100 ? ' over-rating' : ''}`}
         title={`Rating ${fmtKw(rack.capacity_kw)}`}

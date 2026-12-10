@@ -12,48 +12,53 @@ and where they are in the power path and on the floor. For example:
 > other 13 racks changed by +1.7 kW.
 
 Around that sentence, the screen shows:
-- a chart with the change marked on it
+- the same answer as four labelled facts: when, how much, cause, whose and where
+- the racks themselves, with a floor map beside them showing where they are
 - breakdowns by tenant and by the next level of the power tree
-- the racks themselves, which can also be shown on the floor plan
+- a chart with the change marked on it
 
 The floor plan also shows live warnings: racks and cabinets above 80% of their
 rating, or above capacity.
 
 ## How a user finds a root cause
 
+The screen answers in order of the questions an operator asks: the answer at
+the top, who and why on the left, where and when on the right.
+
 1. **Start from the alert.** Open the **Root cause analysis** tab. On the left,
-   **Devices above 80%** lists every PDU, UPS and the MSB that is above 80% now
-   or was at any minute in the last 24 h, hottest first. It refreshes every 30 s.
-   You can also start from any PDU, UPS or MSB in the floor plan or power path:
-   the details panel has a **Root cause analysis →** link.
-2. **Read the summary.** Select a device. The analysis compares the last
-   10 minutes with the hour before the load rose. The summary reports:
-   - when the load rose, in up to three separate steps
-   - by how much it rose
-   - how much of the rise comes from racks outside their own normal range, and
-     whose racks they are
+   **Devices above 80%** lists every PDU, UPS and the MSB above 80% now, hottest
+   first, with those that were above 80% earlier in the last 24 h folded
+   beneath. It refreshes every 30 s. You can also start from any PDU, UPS or MSB
+   in the floor plan or power path: the details panel has a **Root cause
+   analysis →** link.
+2. **Read the findings.** Select a device. The analysis compares the last
+   10 minutes with the hour before the load rose. Four labelled facts give the
+   answer: **when** it rose (in up to three steps), **how much**, the **cause**
+   (how many racks are outside their own normal range, and their share of the
+   rise), and **whose** racks they are and **where** (tenant, and PDU, UPS or
+   row). The full summary sentence sits beneath, ready to paste into a ticket.
    If nothing stands out, it says so: either a rise in which no rack is outside
-   its normal range (ordinary variation spread across many racks), or "No
-   significant load increase". A device can be full without having risen, so
-   then the summary says what makes up its load now: each tenant's share, the
-   largest PDU, UPS or row, and any rack above 80% of its own rating. The
-   breakdowns switch to share of current load, and a link searches the last
-   24 h for an earlier rise.
-3. **Check it on the chart.** The chart shades the baseline hour and the current
+   its normal range (ordinary variation spread across many racks), or no
+   significant rise. A device can be full without having risen, so then the
+   facts say what makes up its load now: each tenant's share, the largest PDU,
+   UPS or row, and racks above 80% of their own rating. A link searches the
+   last 24 h for an earlier rise.
+3. **Narrow it down (left).** The racks table lists the largest of the flagged
+   racks: baseline and current load, the change and its share of the rise, and
+   load against the rack's own rating. **Show all** includes every rack. Below
+   it, the **Contribution by tenant** and **by PDU** (or UPS, or row)
+   breakdowns show where the change landed.
+4. **See where it is (right).** A compact floor map, zoomed to the flagged
+   racks, shows them in red, with the analysed device's busways lit and
+   everything else dimmed. Hovering a rack in the table picks it out on the map;
+   clicking a rack on the map picks out its row. This shows at a glance whether
+   the rise is in one row or spread across a hall. **Open floor plan →** opens
+   the full plan with the same highlight.
+5. **Check when (right).** The chart shades the baseline hour and the current
    10 minutes, and marks each change point, the 80% line and capacity. Click any
-   point on the chart to re-run the analysis at that moment, for example the
-   peak of an incident that has already passed. **Return to live** goes back to
-   the present. The lookback is 3, 6, 12 or 24 h.
-4. **Narrow it down.** The **Contribution by tenant** and **Contribution by
-   PDU** (or UPS, or row) breakdowns show where the change landed. The racks table lists each abnormal rack with:
-   - its baseline and current load
-   - the change, and its share of the rise
-   - its load against its own rating
-   **Show all** includes the normal racks too.
-5. **See it on the floor.** **Show on floor plan →** opens the plan zoomed to
-   the abnormal racks, shown in red, with the analysed device's busways lit and
-   everything else dimmed. This shows at a glance whether the rise is in one row
-   or spread across a hall. The banner links back to the analysis.
+   point to re-run the analysis at that moment, for example the peak of an
+   incident that has already passed. **Return to live** goes back to the
+   present. The lookback is 3, 6, 12 or 24 h.
 
 The device, time and lookback live in the URL
 (`#/analysis?device=…&at=…&lookback=…`), so an analysis can be shared or
@@ -120,7 +125,8 @@ layering):
 **Frontend** (React, using the existing design tokens, so light and dark themes
 both work):
 - The Root cause analysis screen (`RootCauseScreen.tsx`, `AnalysisChart.tsx`).
-- The floor plan's analysis highlight and live warnings (`FloorPlan.tsx`).
+- The floor plan's analysis highlight and live warnings (`FloorPlan.tsx`). The
+  same component draws the compact map on the analysis screen.
 - The details panel's link into the analysis.
 
 **Tests:** the suite went from 71 to 112 tests, all passing:
@@ -167,6 +173,13 @@ The README's steps work unchanged: `make install`, `make seed`,
 - **Its own screen, not a section of the details panel.** An investigation
   needs room for a chart, two breakdowns and a table, and a URL that can be
   shared.
+- **The answer first, then the evidence.** A second review found the first
+  layout put the racks (the actual answer) below the fold at 1440×900, behind a
+  paragraph, four key figures that repeated it, and the chart. I sketched three
+  layouts and combined two: labelled facts at the top, who and why on the
+  left, where and when on the right. The floor map reuses the floor plan
+  component instead of a new drawing, so the analysis no longer needs a trip to
+  another tab to see where the racks are.
 - **Operational language.** Labels use the terms an operations team uses:
   root cause analysis, change point, baseline, normal range, above capacity.
   Nothing conversational.

@@ -28,18 +28,9 @@ engine = create_engine(
 )
 
 
-MEMORY_MAP_BYTES = 1024**3
-PAGE_CACHE_KIB = 64 * 1024  # per connection
-
-
 def configure_sqlite(engine: Engine) -> None:
-    """SQLite settings applied to every new connection.
-
-    - WAL mode, so the simulator can write while the API reads.
-    - synchronous=NORMAL, the usual setting with WAL.
-    - Memory-mapped reads and a bigger cache, because the history queries read
-      hundreds of MB.
-    """
+    """Use WAL mode on every SQLite connection, so the simulator can write
+    while the API reads. synchronous=NORMAL is the usual setting with WAL."""
     if engine.dialect.name != "sqlite":
         return
 
@@ -48,8 +39,6 @@ def configure_sqlite(engine: Engine) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
-        cursor.execute(f"PRAGMA mmap_size={MEMORY_MAP_BYTES}")
-        cursor.execute(f"PRAGMA cache_size=-{PAGE_CACHE_KIB}")  # negative: KiB, not pages
         cursor.close()
 
 

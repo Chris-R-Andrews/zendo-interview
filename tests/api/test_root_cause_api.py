@@ -189,9 +189,6 @@ def test_alerts_list_devices_over_the_threshold_now_or_in_the_window(client, see
     assert alert["peak_pct"] > 80 and alert["minutes_over"] > 0
 
 
-def test_alerts_follow_the_threshold(client, seeded):
-    names = {a["name"] for a in client.get("/api/datacenters/1/alerts", params={"threshold_pct": 1}).json()}
-    assert names == {"MSB-1", "A-UPS-1", "A-PDU-01", "A-PDU-02"}
 
 
 def step_time(step):

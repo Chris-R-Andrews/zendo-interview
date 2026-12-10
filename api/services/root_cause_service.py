@@ -18,6 +18,8 @@ from lib.clock import utcnow
 
 HISTORY_FOR_NORMAL_RANGES = timedelta(hours=24)
 ALERT_DEVICE_TYPES = ("msb", "ups", "pdu")
+ALERT_THRESHOLD_PCT = 80.0
+ALERT_WINDOW = timedelta(hours=24)
 
 
 class RootCauseService:
@@ -88,13 +90,12 @@ class RootCauseService:
         return None, nothing_beneath
 
     def alerts(
-        self, datacenter_id: int, *, hours: float = 24.0, threshold_pct: float = 80.0,
-        now: datetime | None = None,
+        self, datacenter_id: int, *, now: datetime | None = None
     ) -> list[DeviceAlert]:
-        """Every MSB, UPS and PDU that is above ``threshold_pct`` of its
-        capacity now, or was in the last ``hours``. Devices over now come first."""
+        """Every MSB, UPS and PDU that is above 80% of its capacity now, or was
+        in the last 24 hours. Devices over now come first."""
         end = now or utcnow()
-        minute_loads = self._rollup.minute_loads(datacenter_id, end - timedelta(hours=hours), end)
+        minute_loads = self._rollup.minute_loads(datacenter_id, end - ALERT_WINDOW, end)
         if minute_loads is None:
             return []
         live_kw = self._rollup.live_loads(datacenter_id, now=now)
@@ -102,7 +103,7 @@ class RootCauseService:
         for device in self._power.devices_for_datacenter(datacenter_id):
             if device.device_type not in ALERT_DEVICE_TYPES or not device.capacity_limit_kw:
                 continue
-            alert = _alert_for(device, minute_loads, live_kw.get(device.id), threshold_pct)
+            alert = _alert_for(device, minute_loads, live_kw.get(device.id), ALERT_THRESHOLD_PCT)
             if alert is not None:
                 alerts.append(alert)
         alerts.sort(key=_most_urgent_first)

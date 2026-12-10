@@ -28,13 +28,11 @@ interface Point {
 
 interface Props {
   analysis: RootCauseAnalysis
-  /** Called with the time clicked on the chart. */
-  onSelectTime: (time: Date) => void
 }
 
 /** A chart of the device's load. Shades the baseline and current periods, marks
- * when each rise started, and marks the analysis time. Click to analyse another time. */
-export function AnalysisChart({ analysis, onSelectTime }: Props) {
+ * when each rise started, and marks the analysis time. */
+export function AnalysisChart({ analysis }: Props) {
   const series = useFetch(
     `rca-series:${analysis.device_id}`,
     () => api.series(analysis.device_id, HOURS, BUCKET_MINUTES),
@@ -49,20 +47,11 @@ export function AnalysisChart({ analysis, onSelectTime }: Props) {
   const analysedAt = toMs(analysis.analysed_at)
   const capacity = analysis.capacity_limit_kw
   const top = Math.max(capacity, ...points.map((point) => point.peak)) * 1.08
-  const selectClickedTime = (state: { activeTooltipIndex?: number | string | null } | null) => {
-    const clicked = points[Number(state?.activeTooltipIndex)]
-    if (clicked) onSelectTime(new Date(clicked.time))
-  }
 
   return (
     <div className="chart analysis-chart">
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart
-          data={points}
-          margin={{ top: 20, right: 16, bottom: 0, left: 8 }}
-          onClick={selectClickedTime}
-          style={{ cursor: 'crosshair' }}
-        >
+        <ComposedChart data={points} margin={{ top: 20, right: 16, bottom: 0, left: 8 }}>
           <CartesianGrid vertical={false} stroke="var(--border)" />
           <XAxis
             dataKey="time"

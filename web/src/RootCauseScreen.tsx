@@ -43,9 +43,6 @@ function showSelection(selection: Selection) {
   window.location.hash = `#/analysis${params.size ? `?${params}` : ''}`
 }
 
-/** A date in the format the API expects: UTC, to the minute, without a time zone. */
-const toApiTime = (date: Date) => date.toISOString().slice(0, 16)
-
 /** The time to analyse for an alert: now if the device is still over, otherwise when it peaked. */
 const analysisTimeFor = (alert: DeviceAlert) => (alert.over_now ? null : alert.peak_at.slice(0, 16))
 
@@ -155,7 +152,7 @@ function Analysis({
             focusedRackId={rackFocus.focusedRackId}
             onSelect={selectRackOnMap}
           />
-          <LoadChartPanel analysis={loaded} onSelectTime={(time) => onChange({ at: toApiTime(time) })} />
+          <LoadChartPanel analysis={loaded} />
         </div>
       </div>
     </>
@@ -302,13 +299,7 @@ function floorHighlight(analysis: RootCauseAnalysis): FloorHighlight {
   return { deviceId: analysis.device_id, racks }
 }
 
-function LoadChartPanel({
-  analysis,
-  onSelectTime,
-}: {
-  analysis: RootCauseAnalysis
-  onSelectTime: (time: Date) => void
-}) {
+function LoadChartPanel({ analysis }: { analysis: RootCauseAnalysis }) {
   const baseline = `${fmtUtcTimestamp(analysis.baseline_start)}–${fmtUtcTimestamp(analysis.baseline_end)}`
   const current = `${fmtUtcTimestamp(analysis.current_start)}–${fmtUtcTimestamp(analysis.analysed_at)}`
   return (
@@ -320,12 +311,12 @@ function LoadChartPanel({
         </span>
       </div>
       <div className="rca-chart">
-        <AnalysisChart analysis={analysis} onSelectTime={onSelectTime} />
+        <AnalysisChart analysis={analysis} />
       </div>
       <p className="muted chart-legend">
         <span className="legend-swatch baseline" /> Baseline
         <span className="legend-swatch current" /> Current
-        <span className="legend-swatch step" /> Change point · select a point to analyse that time
+        <span className="legend-swatch step" /> Change point
       </p>
     </div>
   )

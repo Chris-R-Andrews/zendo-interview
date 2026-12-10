@@ -31,8 +31,7 @@ power path and on the floor. For example:
    Hovering a rack in the table picks it out on the map, and clicking a rack
    on the map picks out its row.
 5. **Check when (right).** The load chart marks the baseline hour, the current
-   10 minutes and each step. Clicking a point re-runs the analysis at that
-   time. The lookback is 3, 6, 12 or 24 h.
+   10 minutes and each step. The lookback is 3, 6, 12 or 24 h.
 
 The device, time and lookback are in the URL, so an analysis can be shared.
 Times are UTC.

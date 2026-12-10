@@ -77,9 +77,13 @@ layering):
      CUSUM-style score). It walks the split back to where a ramp started, then
      searches either side of it again (binary segmentation) to find up to three
      steps. A step must be at least 3% of the device's capacity. Each split must
-     leave a full hour of baseline before it.
+     leave a full hour of baseline before it, and is found once 2 minutes of
+     readings follow it, so a device that went red a minute ago is explained
+     straight away. Steps with no plateau between them are joined, so a slow
+     ramp reads as one rise.
   2. **Attribution.** Each rack's change is its mean over the current 10 minutes
-     minus its mean over the baseline hour. The racks' changes sum exactly to
+     (or since the step, if that is more recent) minus its mean over the
+     baseline hour. The racks' changes sum exactly to
      the device's change, so nothing is left unexplained.
   3. **Abnormal racks.** A rack is abnormal when its current load is above its
      own normal range by more than 5% of its rating, and it also rose by more
@@ -113,7 +117,7 @@ both work):
 - The floor plan's analysis highlight and live warnings (`FloorPlan.tsx`).
 - The details panel's link into the analysis.
 
-**Tests:** the suite went from 71 to 104 tests, all passing:
+**Tests:** the suite went from 71 to 110 tests, all passing:
 - unit tests of the analysis on synthetic data
 - one test using the simulator's own load model with a single-tenant spike
 - API tests against a seeded database
@@ -166,6 +170,26 @@ The README's steps work unchanged: `make install`, `make seed`,
 - **Scenarios before code.** I built the incidents first, so every stage was
   checked against a known answer, in the database and in the browser, before
   being trusted.
+- **Then tested against incidents I didn't design.** Thresholds tuned on my
+  own scenarios could simply fit them. So I scored the analysis against the
+  racks each spike really landed on, for the brief's own
+  `make spike DEVICE=A-UPS-1 MINUTES=30` and for spikes chosen to break it:
+  - one that has ended
+  - one just above and one just below the threshold
+  - one on a single rack
+  - two tenants on one PDU
+  - a three-hour ramp
+
+  Three problems came out of it, all fixed and covered by tests:
+  - **Fresh spikes.** In the first minutes of the brief's example, the alert
+    list showed 95% while the analysis said "no significant increase", then
+    placed the rise 8 minutes early. A step had to be 10 minutes old before it
+    could be found.
+  - **Slow ramps.** A three-hour ramp was reported as three steps.
+  - **Wording.** "1 rack above their normal range", and two tenants not named.
+
+  After the fixes every case finds every spiked rack with no false positives,
+  and a fresh spike is explained at the exact minute within 45 seconds.
 - **Measured the slow queries, built only the cheap fixes.** I profiled every
   endpoint. Alerts (1.26 s) and the MSB chart (0.31 s) spend their time in
   SQLite summing 1.44 M readings. I designed and benchmarked a per-PDU,
@@ -194,29 +218,34 @@ The README's steps work unchanged: `make install`, `make seed`,
    over days, or has always been high, gets "no significant increase". The
    screen should then show who is using the capacity now: each tenant's share
    of current load.
-2. **Compare tenants with their contracts.** `client_contracts` holds each
+2. **Alert on racks over their own rating, and say which tenant caused each
+   step.** A single rack at 112% of its rating is invisible at its PDU (2% of
+   300 kW) and not in the alert list, although the floor plan shows it red. And
+   when two tenants cause two steps, the summary names both but not which step
+   was whose.
+3. **Compare tenants with their contracts.** `client_contracts` holds each
    tenant's contracted power per hall. "Nimbus Systems is 40 kW over its
    contracted 200 kW in Hall B" is a strong, actionable "why", and the data is
    already there.
-3. **Record what changed, not just when.** Bringing in change records
+4. **Record what changed, not just when.** Bringing in change records
    (deployments, moves, work orders) and showing them on the chart would turn
    "a rise at 22:23" into "the rise at 22:23 followed ticket X".
-4. **Analyse the MSB from its UPSs.** At the MSB the smallest detectable step
+5. **Analyse the MSB from its UPSs.** At the MSB the smallest detectable step
    (3% of capacity) is 360 kW, so a single-hall incident never registers there,
    and the analysis takes 1.3 s. Better: find the step in the MSB's total,
    attribute it to UPSs, then analyse only the UPS that rose.
-5. **Validate the thresholds on real telemetry.** They may need to be set per
+6. **Validate the thresholds on real telemetry.** They may need to be set per
    site. Pin down ramp onsets more precisely too: a ramp is reported a few
    minutes after it starts. Fitting a piecewise-linear model would locate the
    knee.
-6. **Prepare for scale.** At much larger sites or longer windows: the per-PDU
+7. **Prepare for scale.** At much larger sites or longer windows: the per-PDU
    roll-up I benchmarked (alerts 1.26 s → 0.17 s), maintained at ingest; coarser
    intervals for long windows; the before/after averages computed in SQL, and a
    time-series store (for example TimescaleDB continuous aggregates) in place
    of SQLite.
-7. **Frontend tests.** I checked the screens by hand in the browser; the repo
+8. **Frontend tests.** I checked the screens by hand in the browser; the repo
    has no frontend test setup yet.
-8. **Small polish:** the existing busway colour is close to the warning amber,
+9. **Small polish:** the existing busway colour is close to the warning amber,
    and times are UTC only.
 
 ## How I used AI tools
@@ -246,6 +275,10 @@ checked each step before it was committed.
   - Every analysis change was driven by running it against the live scenarios.
     The first version had onsets a few minutes off, merged two steps and split
     a ramp; all were found this way, not by the unit tests.
+  - When I reviewed the work against the brief, I asked the AI to test against
+    incidents we hadn't designed, starting with the brief's own example, scored
+    against the racks each spike really landed on. That found the fresh-spike
+    and slow-ramp problems above.
   - Every UI change was checked in a browser. That caught:
     - sideways scrolling
     - a chart squeezed into 24 h

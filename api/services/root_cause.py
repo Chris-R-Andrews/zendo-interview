@@ -32,6 +32,7 @@ from api.repositories.rack_repository import RackContext
 from api.schemas import GroupChange, LoadStep, RackChange, RootCauseAnalysis
 
 CURRENT_MINUTES = 10        # the current period: the latest minutes, averaged
+MIN_AFTER_MINUTES = 2       # a rise is found once this many minutes of readings follow it
 BASELINE_MINUTES = 60       # the baseline period: the hour before the earliest step
 SMOOTH_MINUTES = 10         # rolling window for walking back ramps and for rack ranges
 MIN_STEP_FRACTION = 0.03    # a device rise must be at least this share of its capacity
@@ -109,22 +110,39 @@ def find_steps(total_kw: np.ndarray, min_step_kw: float, *, lookback: int | None
         search(lo + onset, hi)
 
     search(0 if lookback is None else max(0, len(total_kw) - lookback), len(total_kw))
-    return sorted(steps)
+    return _merge_ramps(total_kw, sorted(steps), min_step_kw)
+
+
+def _merge_ramps(total_kw: np.ndarray, onsets: list[int], min_step_kw: float) -> list[int]:
+    """Join consecutive steps with no plateau between them. A ramp longer than
+    the baseline hour is otherwise found as several steps, since each split must
+    have a settled hour before it. If load is still climbing through the second
+    half of the gap, by half a minimum step, it is one continuing rise, reported
+    from where it began. A step that levels off is flat there."""
+    merged = onsets[:1]
+    for onset in onsets[1:]:
+        mid = (merged[-1] + onset) // 2
+        mid_level = float(total_kw[max(0, mid - SMOOTH_MINUTES // 2):mid + SMOOTH_MINUTES // 2].mean())
+        if _level_before(total_kw, onset) - mid_level >= min_step_kw / 2:
+            continue  # still rising into this onset: the same ramp
+        merged.append(onset)
+    return merged
 
 
 def _latest_rise(x: np.ndarray, min_step_kw: float) -> int | None:
     """The onset of the most significant rise in ``x`` that is still in effect at
     its end, or None if no rise reaches ``min_step_kw``."""
     n = len(x)
-    if n < BASELINE_MINUTES + CURRENT_MINUTES:
+    if n < BASELINE_MINUTES + MIN_AFTER_MINUTES:
         return None
     # The single split that best separates a lower "before" from a higher
     # "after" (a CUSUM-style change point: mean difference, weighted so splits
     # near the ends need stronger evidence).
     cumulative = np.concatenate(([0.0], np.cumsum(x)))
     # Splits leave a full baseline period before them, so a step is measured
-    # from a settled level and a long ramp is not cut into several steps.
-    k = np.arange(BASELINE_MINUTES, n - CURRENT_MINUTES + 1)
+    # from a settled level. They may fall as late as MIN_AFTER_MINUTES before
+    # the end: a device that went red minutes ago is when an operator looks.
+    k = np.arange(BASELINE_MINUTES, n - MIN_AFTER_MINUTES + 1)
     before = cumulative[k] / k
     after = (cumulative[n] - cumulative[k]) / (n - k)
     score = (after - before) * np.sqrt(k * (n - k) / n)
@@ -132,7 +150,8 @@ def _latest_rise(x: np.ndarray, min_step_kw: float) -> int | None:
         return None
     split = int(k[np.argmax(score)])
 
-    current = float(x[n - CURRENT_MINUTES:].mean())
+    # The level now: the current period, or since the split if that's shorter.
+    current = float(x[max(split, n - CURRENT_MINUTES):].mean())
     # A ramp splits midway: walk back to where it began, then re-measure the
     # level before it. Twice, since the first baseline includes some of the ramp.
     smooth = _rolling_mean(x, SMOOTH_MINUTES)
@@ -195,6 +214,9 @@ def analyse(
 
     step_onsets = find_steps(total, MIN_STEP_FRACTION * device.capacity_kw, lookback=lookback_minutes)
     if step_onsets:
+        # A rise younger than the current period is measured from its onset,
+        # so the minutes before it don't dilute it.
+        current_start = max(current_start, step_onsets[-1])
         baseline_end = step_onsets[0]
         baseline_start = max(0, baseline_end - BASELINE_MINUTES)
     else:
@@ -357,19 +379,21 @@ def summarise(a: RootCauseAnalysis) -> str:
         )
         return " ".join(sentences)
 
-    where = [_dominant(abnormal) or f"{_count(abnormal, lambda r: r.client_name)} tenants"]
+    tenants = sorted({r.client_name or "Unassigned" for r in abnormal})
+    where = [_dominant(abnormal) or _named_or_counted(tenants, "tenants")]
     if a.device_type in ("msb", "ups"):
         where.append(_named_or_counted(sorted({r.pdu_name or "unknown PDU" for r in abnormal}), "PDUs"))
     rows = _rows(abnormal)
     if rows:
         where.append(rows)
-    racks = "1 rack" if len(abnormal) == 1 else f"{len(abnormal)} racks"
-    sentences.append(
-        f"{racks} above their normal range account for {_signed_kw(a.abnormal_change_kw)}: {', '.join(where)}."
+    subject = "1 rack above its normal range accounts for" if len(abnormal) == 1 else (
+        f"{len(abnormal)} racks above their normal range account for"
     )
+    sentences.append(f"{subject} {_signed_kw(a.abnormal_change_kw)}: {', '.join(where)}.")
     others = len(a.racks) - len(abnormal)
     if others and abs(a.other_change_kw) >= NOTABLE_OTHER_KW:
-        sentences.append(f"The other {others} racks changed by {_signed_kw(a.other_change_kw)}.")
+        other = "The other rack" if others == 1 else f"The other {others} racks"
+        sentences.append(f"{other} changed by {_signed_kw(a.other_change_kw)}.")
     return " ".join(sentences)
 
 

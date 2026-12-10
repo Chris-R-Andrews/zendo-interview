@@ -67,6 +67,30 @@ def test_two_separate_steps_are_both_found():
     assert find_steps(x, min_step_kw=5) == [1200, 1320]
 
 
+def test_a_step_minutes_old_is_found_at_its_onset():
+    """The moment a device goes red is when an operator looks: a rise only a few
+    minutes old must already be found, not placed earlier or missed."""
+    x = flat()
+    x[DAY - 3:] += 20
+    assert find_steps(x, min_step_kw=5) == [DAY - 3]
+
+
+def test_a_slow_ramp_is_one_rise_not_several_steps():
+    x = flat()
+    x[1100:1280] += np.linspace(0, 60, 180)  # three hours of steady climb
+    x[1280:] += 60
+    [onset] = find_steps(x, min_step_kw=5)
+    assert 1100 <= onset <= 1115
+
+
+def test_a_rise_after_a_plateau_is_a_separate_step():
+    x = flat()
+    x[1150:1170] += np.linspace(0, 20, 20)
+    x[1170:] += 20
+    x[1330:] += 20
+    assert find_steps(x, min_step_kw=5) == [pytest.approx(1150, abs=3), 1330]
+
+
 def test_steps_are_only_searched_for_within_the_lookback():
     x = flat()
     x[600:] += 20
@@ -135,6 +159,31 @@ def test_a_rise_is_attributed_to_the_racks_that_rose(four_racks):
     assert a.by_tenant[0].share_pct == pytest.approx(100, abs=3)
     assert a.by_downstream[0].key == "Hall B AB"
     assert "Nimbus Systems" in a.summary and "Hall B row AB" in a.summary
+
+
+def test_a_rise_minutes_old_is_measured_from_its_onset(four_racks):
+    """While a step is younger than the current period, the current period starts
+    at the step, so its size isn't diluted by the minutes before it."""
+    contexts, loads = four_racks
+    loads[[2, 3], DAY - 3:] += 6.0
+    a = run(loads, contexts)
+    assert [s.onset for s in a.steps] == [START + timedelta(minutes=DAY - 3)]
+    assert a.change_kw == pytest.approx(12.0, abs=0.5)
+    assert {r.rack_name for r in a.racks if r.abnormal} == {"RACK-0003", "RACK-0004"}
+
+
+def test_one_abnormal_rack_reads_in_the_singular(four_racks):
+    contexts, loads = four_racks
+    loads[2, 1350:] += 10.0
+    loads[3, 1350:] += 0.5  # rises a little, within 5% of its rating
+    summary = run(loads, contexts).summary
+    assert "1 rack above its normal range accounts for" in summary
+
+
+def test_two_tenants_are_named(four_racks):
+    contexts, loads = four_racks
+    loads[[0, 2], 1350:] += 6.0  # one Helix rack, one Nimbus rack
+    assert "Helix AI and Nimbus Systems" in run(loads, contexts).summary
 
 
 def test_rack_changes_add_up_to_the_device_change(four_racks):

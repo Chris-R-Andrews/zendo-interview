@@ -66,9 +66,7 @@ interface Props {
 export function FloorPlan({ floor, selection, onSelect, highlight = null, loads = null, compact = false }: Props) {
   const [hover, setHover] = useState<Hover | null>(null)
   const { suites, bounds } = useMemo(() => layout(floor), [floor])
-  // Zoom to the highlighted racks, or, with none, to everything the device feeds.
-  // The full plan keeps the building's shape; the compact map is squarer, so a
-  // zoomed-in group of racks isn't a thin strip.
+  // The compact map is squarer than the building, so zoomed-in racks aren't a thin strip.
   const aspect = compact ? COMPACT_ASPECT : bounds.width / bounds.height
   const focus = useMemo(
     () => (highlight ? focusOn(floor, highlight, aspect) : null),
@@ -80,9 +78,7 @@ export function FloorPlan({ floor, selection, onSelect, highlight = null, loads 
 
   // A selected device lights up the cabinets it feeds (a UPS's PDUs), every
   // busway it or they feed, and every space on them.
-  // Without a selection, an analysed device is lit the same way.
-  const selectedDeviceId =
-    selection?.kind === 'device' ? selection.deviceId : selection === null ? (highlight?.deviceId ?? null) : null
+  const selectedDeviceId = litDeviceId(selection, highlight)
   const litDevices = new Set(
     selectedDeviceId === null
       ? []
@@ -165,12 +161,12 @@ export function FloorPlan({ floor, selection, onSelect, highlight = null, loads 
               const { width, depth } = FOOTPRINT[space.size] ?? FOOTPRINT.standard
               const occupied = space.rack_id !== null
               const classes = ['space', occupied ? 'occupied' : 'empty']
-              const change = space.rack_id !== null ? highlight?.racks.get(space.rack_id) : undefined
+              const highlighted = space.rack_id !== null ? highlight?.racks.get(space.rack_id) : undefined
               const load = space.rack_id !== null ? loads?.get(space.device_id) : undefined
               const warning = space.rack_id !== null ? loadClass(warnings?.get(space.device_id)) : null
               if (warning) classes.push(warning)
               if (space.rack_id !== null && space.rack_id === highlight?.focusRackId) classes.push('focused')
-              if (change) classes.push('contributor')
+              if (highlighted) classes.push('contributor')
               else if (litSpaces.has(space.space_id)) classes.push('selected')
               else if (highlight) classes.push('dimmed')
               return (
@@ -183,7 +179,7 @@ export function FloorPlan({ floor, selection, onSelect, highlight = null, loads 
                       kind: 'space',
                       space,
                       suite: suite.name,
-                      flag: change ? (change.note ?? `${fmtDeltaKw(change.changeKw)} from baseline · above normal range`) : null,
+                      flag: highlighted ? highlightNote(highlighted) : null,
                       load: load ?? null,
                       ...at(event),
                     })
@@ -299,35 +295,68 @@ function layoutSuite(suite: SuiteFloor) {
   return { suite, placed, busways, rowLabels }
 }
 
-/** A view of the highlighted racks, with some floor around them, in the
- * building's aspect ratio. With no racks highlighted, a view of every space the
- * device feeds. Null when none of them is placed. */
-function focusOn(floor: DatacenterFloor, highlight: FloorHighlight, aspect: number): ViewBox | null {
-  const fed = highlight.racks.size > 0 ? null : spacesFedBy(floor, highlight.deviceId)
-  const points = floor.suites.flatMap((suite) =>
-    suite.spaces
-      .filter((s) => (fed ? fed.has(s.space_id) : s.rack_id !== null && highlight.racks.has(s.rack_id)))
-      .filter((s) => s.x !== null && s.y !== null)
-      .map((s): Point => [s.x! + suite.origin_x, s.y! + suite.origin_y]),
-  )
-  if (points.length === 0) return null
-  const xs = points.map((p) => p[0])
-  const ys = points.map((p) => p[1])
-  const width = Math.max(Math.max(...xs) - Math.min(...xs) + 2 * FOCUS_PADDING, (Math.max(...ys) - Math.min(...ys) + 2 * FOCUS_PADDING) * aspect)
-  const height = width / aspect
-  const cx = (Math.max(...xs) + Math.min(...xs)) / 2
-  const cy = (Math.max(...ys) + Math.min(...ys)) / 2
-  return { x: cx - width / 2, y: cy - height / 2, width, height }
+/** The device whose busways are lit: the selected one, or with nothing
+ * selected, the analysed one. */
+function litDeviceId(selection: FloorSelection | null, highlight: FloorHighlight | null): number | null {
+  if (selection?.kind === 'device') return selection.deviceId
+  if (selection === null) return highlight?.deviceId ?? null
+  return null
 }
 
-/** Every space on a busway fed by the device or by the cabinets it feeds. An
- * MSB feeds the whole floor, so its view is the whole building. */
+function highlightNote(highlighted: { changeKw: number; note?: string }) {
+  return highlighted.note ?? `${fmtDeltaKw(highlighted.changeKw)} from baseline · above normal range`
+}
+
+/** A view of the highlighted racks with some floor around them; with none
+ * highlighted, of every space the device feeds. Null when none is placed. */
+function focusOn(floor: DatacenterFloor, highlight: FloorHighlight, aspect: number): ViewBox | null {
+  const fedSpaces = highlight.racks.size > 0 ? null : spacesFedBy(floor, highlight.deviceId)
+  const isInFocus = (space: FloorSpace) =>
+    fedSpaces ? fedSpaces.has(space.space_id) : space.rack_id !== null && highlight.racks.has(space.rack_id)
+
+  const points: Point[] = []
+  for (const suite of floor.suites) {
+    for (const space of suite.spaces) {
+      if (isInFocus(space) && space.x !== null && space.y !== null) {
+        points.push([space.x + suite.origin_x, space.y + suite.origin_y])
+      }
+    }
+  }
+  return points.length > 0 ? viewAround(points, aspect) : null
+}
+
+function viewAround(points: Point[], aspect: number): ViewBox {
+  const xs = points.map(([x]) => x)
+  const ys = points.map(([, y]) => y)
+  const spanX = Math.max(...xs) - Math.min(...xs) + 2 * FOCUS_PADDING
+  const spanY = Math.max(...ys) - Math.min(...ys) + 2 * FOCUS_PADDING
+  const width = Math.max(spanX, spanY * aspect)
+  const height = width / aspect
+  const centreX = (Math.max(...xs) + Math.min(...xs)) / 2
+  const centreY = (Math.max(...ys) + Math.min(...ys)) / 2
+  return { x: centreX - width / 2, y: centreY - height / 2, width, height }
+}
+
+/** Every space on a busway fed by the device or by the cabinets it feeds. */
 function spacesFedBy(floor: DatacenterFloor, deviceId: number): Set<number> {
-  const devices = floor.suites.flatMap((suite) => suite.devices)
-  const fed = new Set([deviceId, ...devices.filter((d) => d.parent_id === deviceId).map((d) => d.device_id)])
-  return new Set(
-    floor.suites.flatMap((suite) => suite.busways).filter((b) => fed.has(b.device_id)).flatMap((b) => b.space_ids),
-  )
+  const feeders = new Set([deviceId])
+  for (const suite of floor.suites) {
+    for (const device of suite.devices) {
+      if (device.parent_id === deviceId) feeders.add(device.device_id)
+    }
+  }
+  const spaces = new Set<number>()
+  for (const suite of floor.suites) {
+    for (const busway of suite.busways) {
+      if (feeders.has(busway.device_id)) busway.space_ids.forEach((spaceId) => spaces.add(spaceId))
+    }
+  }
+  return spaces
+}
+
+function sameView(a: ViewBox, b: ViewBox) {
+  const close = (p: number, q: number) => Math.abs(p - q) < 1e-6
+  return close(a.width, b.width) && close(a.x, b.x) && close(a.y, b.y)
 }
 
 /** Keep a view inside `bounds`, at the given aspect ratio and zoom limits. */
@@ -409,7 +438,7 @@ function useZoomPan(bounds: ViewBox, aspect: number, focus: ViewBox | null = nul
   const home = clampView(resetToFocus ? initial : bounds, bounds, aspect)
   return {
     view,
-    zoomed: Math.abs(view.width - home.width) > 1e-6 || Math.abs(view.x - home.x) > 1e-6 || Math.abs(view.y - home.y) > 1e-6,
+    zoomed: !sameView(view, home),
     reset: () => setView(home),
     svgRef,
     dragged,

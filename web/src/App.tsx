@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, type DatacenterFloor } from './api'
+import { api, type DatacenterFloor, type DeviceLoadNow, type RootCauseAnalysis } from './api'
 import { DetailsPanel } from './DetailsPanel'
 import { DeviceDetails } from './DeviceDetails'
 import { FloorPlan, type FloorHighlight, type FloorSelection, type LiveLoads } from './FloorPlan'
@@ -11,6 +11,8 @@ import { RootCauseScreen } from './RootCauseScreen'
 import { useFetch } from './useFetch'
 
 const DATACENTER_ID = 1
+const DEFAULT_LOOKBACK_HOURS = 6
+const LIVE_LOADS_REFRESH_MS = 10_000
 
 const SCREENS = { floor: 'Floor plan', power: 'Power path', analysis: 'Root cause analysis' } as const
 type Screen = keyof typeof SCREENS
@@ -63,26 +65,16 @@ export default function App() {
  * normal range picked out, and the view zoomed to them. */
 function FloorScreen({ params }: { params: URLSearchParams }) {
   const floor = useFetch(`floor:${DATACENTER_ID}`, () => api.floor(DATACENTER_ID))
-  const analysed = Number(params.get('analysis')) || null
-  const at = params.get('at')
-  const lookback = Number(params.get('lookback')) || 6
-  const analysis = useFetch(`floor-rca:${analysed}:${lookback}:${at}`, () =>
-    analysed === null ? Promise.resolve(null) : api.rootCause(analysed, lookback, at),
+  const { analysedDeviceId, at, lookback } = readFloorAnalysis(params)
+  const analysis = useFetch(`floor-rca:${analysedDeviceId}:${lookback}:${at}`, () =>
+    analysedDeviceId === null ? Promise.resolve(null) : api.rootCause(analysedDeviceId, lookback, at),
   )
   const result = analysis.status === 'ok' ? analysis.data : null
-  const live = useFetch(`live-loads:${DATACENTER_ID}`, () => api.liveLoads(DATACENTER_ID), { refreshMs: 10_000 })
-  const loads = useMemo<LiveLoads | null>(
-    () => (live.status === 'ok' ? new Map(live.data.map((d) => [d.device_id, d])) : null),
-    [live],
-  )
-  const highlight = useMemo<FloorHighlight | null>(
-    () =>
-      result && {
-        deviceId: result.device_id,
-        racks: new Map(result.racks.filter((r) => r.abnormal).map((r) => [r.rack_id, { changeKw: r.change_kw }])),
-      },
-    [result],
-  )
+  const live = useFetch(`live-loads:${DATACENTER_ID}`, () => api.liveLoads(DATACENTER_ID), {
+    refreshMs: LIVE_LOADS_REFRESH_MS,
+  })
+  const loads = useMemo(() => (live.status === 'ok' ? loadsByDevice(live.data) : null), [live])
+  const highlight = useMemo(() => (result ? abnormalRacksHighlight(result) : null), [result])
   const [selection, setSelection] = useState<FloorSelection | null>(null)
   const selected = floor.status === 'ok' && selection ? find(floor.data, selection) : null
   const close = () => setSelection(null)
@@ -92,31 +84,13 @@ function FloorScreen({ params }: { params: URLSearchParams }) {
       <section className="panel">
         <div className="panel-header">
           <h2>Floor plan</h2>
-          <Legend warnings={analysed === null} />
+          <Legend warnings={analysedDeviceId === null} />
         </div>
-        {result && (
-          <div className="analysis-banner">
-            <span>
-              <strong>Root cause analysis of {result.name}</strong>
-              {' · '}
-              {highlight?.racks.size
-                ? `${highlight.racks.size} ${highlight.racks.size === 1 ? 'rack' : 'racks'} above their normal range shown in red`
-                : 'no rack is above its normal range'}
-            </span>
-            <span className="actions">
-              <a className="analysis-link" href={analysisHref(result.device_id, at, lookback)}>
-                ← Back to analysis
-              </a>
-              <a className="analysis-link" href="#/floor">
-                Clear
-              </a>
-            </span>
-          </div>
-        )}
+        {result && highlight && <AnalysisBanner analysis={result} highlight={highlight} at={at} lookback={lookback} />}
         {floor.status === 'loading' && <p className="muted">Loading…</p>}
         {floor.status === 'error' && <p className="error">{floor.error.message}</p>}
         {/* With an analysis, wait for it, so the plan opens zoomed to its racks. */}
-        {floor.status === 'ok' && (analysed === null || analysis.status !== 'loading') && (
+        {floor.status === 'ok' && (analysedDeviceId === null || analysis.status !== 'loading') && (
           <FloorPlan floor={floor.data} selection={selection} onSelect={setSelection} highlight={highlight} loads={loads} />
         )}
       </section>
@@ -127,6 +101,61 @@ function FloorScreen({ params }: { params: URLSearchParams }) {
         </DetailsPanel>
       )}
     </main>
+  )
+}
+
+function readFloorAnalysis(params: URLSearchParams) {
+  return {
+    analysedDeviceId: Number(params.get('analysis')) || null,
+    at: params.get('at'),
+    lookback: Number(params.get('lookback')) || DEFAULT_LOOKBACK_HOURS,
+  }
+}
+
+function loadsByDevice(loads: DeviceLoadNow[]): LiveLoads {
+  const byDevice: LiveLoads = new Map()
+  for (const load of loads) byDevice.set(load.device_id, load)
+  return byDevice
+}
+
+function abnormalRacksHighlight(analysis: RootCauseAnalysis): FloorHighlight {
+  const racks: FloorHighlight['racks'] = new Map()
+  for (const rack of analysis.racks) {
+    if (rack.abnormal) racks.set(rack.rack_id, { changeKw: rack.change_kw })
+  }
+  return { deviceId: analysis.device_id, racks }
+}
+
+function AnalysisBanner({
+  analysis,
+  highlight,
+  at,
+  lookback,
+}: {
+  analysis: RootCauseAnalysis
+  highlight: FloorHighlight
+  at: string | null
+  lookback: number
+}) {
+  const count = highlight.racks.size
+  const racksNote =
+    count > 0
+      ? `${count} ${count === 1 ? 'rack' : 'racks'} above their normal range shown in red`
+      : 'no rack is above its normal range'
+  return (
+    <div className="analysis-banner">
+      <span>
+        <strong>Root cause analysis of {analysis.name}</strong> · {racksNote}
+      </span>
+      <span className="actions">
+        <a className="analysis-link" href={analysisHref(analysis.device_id, at, lookback)}>
+          ← Back to analysis
+        </a>
+        <a className="analysis-link" href="#/floor">
+          Clear
+        </a>
+      </span>
+    </div>
   )
 }
 

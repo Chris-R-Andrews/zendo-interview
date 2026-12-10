@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { api, type RootCauseAnalysis } from './api'
+import { api, type RootCauseAnalysis, type SeriesPoint } from './api'
 import { fmtKw, fmtPct, fmtUtcTime, parseUtc } from './format'
 import { useFetch } from './useFetch'
 
@@ -44,20 +44,16 @@ export function AnalysisChart({ analysis, onSelectTime }: Props) {
   if (series.status === 'loading') return <p className="muted chart-placeholder">Loading…</p>
   if (series.status === 'error') return <p className="error">{series.error.message}</p>
 
-  const t = (timestamp: string) => parseUtc(timestamp).getTime()
-  const analysedAt = t(analysis.analysed_at)
-  // The analysis window: the lookback before the analysis time, and for a past
-  // time a little of what followed, so the incident fills the chart.
-  const lookbackMs = analysis.lookback_hours * HOUR_MS
-  const from = Math.min(analysedAt - lookbackMs, t(analysis.baseline_start) - FOLLOW_ON_FRACTION * lookbackMs)
-  const to = analysedAt + FOLLOW_ON_FRACTION * lookbackMs
-  const points: Point[] = series.data.points
-    .map((p) => ({ time: t(p.timestamp), load: p.load_kw, peak: p.peak_kw }))
-    .filter((p) => p.time >= from && p.time <= to)
+  const points = pointsInWindow(series.data.points, chartWindow(analysis))
   if (points.length === 0) return <p className="muted chart-placeholder">No readings in this window.</p>
 
+  const analysedAt = toMs(analysis.analysed_at)
   const capacity = analysis.capacity_limit_kw
-  const top = Math.max(capacity, ...points.map((p) => p.peak)) * 1.08
+  const top = Math.max(capacity, ...points.map((point) => point.peak)) * 1.08
+  const selectClickedTime = (state: { activeTooltipIndex?: number | string | null } | null) => {
+    const clicked = points[Number(state?.activeTooltipIndex)]
+    if (clicked) onSelectTime(new Date(clicked.time))
+  }
 
   return (
     <div className="chart analysis-chart">
@@ -65,10 +61,7 @@ export function AnalysisChart({ analysis, onSelectTime }: Props) {
         <ComposedChart
           data={points}
           margin={{ top: 20, right: 16, bottom: 0, left: 8 }}
-          onClick={(state) => {
-            const index = Number(state?.activeTooltipIndex)
-            if (Number.isInteger(index) && points[index]) onSelectTime(new Date(points[index].time))
-          }}
+          onClick={selectClickedTime}
           style={{ cursor: 'crosshair' }}
         >
           <CartesianGrid vertical={false} stroke="var(--border)" />
@@ -94,13 +87,13 @@ export function AnalysisChart({ analysis, onSelectTime }: Props) {
             unit=" kW"
           />
           <ReferenceArea
-            x1={t(analysis.baseline_start)}
-            x2={t(analysis.baseline_end)}
+            x1={toMs(analysis.baseline_start)}
+            x2={toMs(analysis.baseline_end)}
             fill="var(--text-muted)"
             fillOpacity={0.12}
           />
           <ReferenceArea
-            x1={t(analysis.current_start)}
+            x1={toMs(analysis.current_start)}
             x2={analysedAt}
             fill="var(--accent)"
             fillOpacity={0.18}
@@ -116,14 +109,14 @@ export function AnalysisChart({ analysis, onSelectTime }: Props) {
             stroke="var(--status-critical)"
             label={{ value: `Capacity ${fmtKw(capacity)}`, position: 'insideTopLeft', fill: 'var(--text-secondary)', fontSize: 11 }}
           />
-          {analysis.steps.map((step, i) => (
+          {analysis.steps.map((step, index) => (
             <ReferenceLine
               key={step.onset}
-              x={t(step.onset)}
+              x={toMs(step.onset)}
               stroke="var(--status-critical)"
               strokeDasharray="3 3"
               label={{
-                value: analysis.steps.length > 1 ? `Step ${i + 1} · ${fmtUtcTime(t(step.onset))}` : `Change point · ${fmtUtcTime(t(step.onset))}`,
+                value: stepLabel(step.onset, index, analysis.steps.length),
                 position: 'insideTopRight',
                 fill: 'var(--status-critical)',
                 fontSize: 11,
@@ -134,16 +127,7 @@ export function AnalysisChart({ analysis, onSelectTime }: Props) {
           <Tooltip
             content={({ active, payload }) => {
               const point = active ? (payload?.[0]?.payload as Point | undefined) : undefined
-              if (!point) return null
-              return (
-                <div className="tooltip chart-tooltip">
-                  <div className="muted">{fmtUtcTime(point.time)} UTC · click to analyse this time</div>
-                  <div>
-                    <span className="line-key" />
-                    <strong>{fmtKw(point.load)}</strong> mean · {fmtPct((point.load / capacity) * 100)} of capacity
-                  </div>
-                </div>
-              )
+              return point ? <PointTooltip point={point} capacity={capacity} /> : null
             }}
             cursor={{ stroke: 'var(--text-muted)', strokeWidth: 1 }}
           />
@@ -159,6 +143,48 @@ export function AnalysisChart({ analysis, onSelectTime }: Props) {
           />
         </ComposedChart>
       </ResponsiveContainer>
+    </div>
+  )
+}
+
+const toMs = (timestamp: string) => parseUtc(timestamp).getTime()
+
+/** The lookback before the analysis time, and for a past time a little of what
+ * followed, so the incident fills the chart. */
+function chartWindow(analysis: RootCauseAnalysis) {
+  const analysedAt = toMs(analysis.analysed_at)
+  const lookbackMs = analysis.lookback_hours * HOUR_MS
+  const followOnMs = FOLLOW_ON_FRACTION * lookbackMs
+  return {
+    from: Math.min(analysedAt - lookbackMs, toMs(analysis.baseline_start) - followOnMs),
+    to: analysedAt + followOnMs,
+  }
+}
+
+function pointsInWindow(series: SeriesPoint[], window: { from: number; to: number }): Point[] {
+  const points: Point[] = []
+  for (const seriesPoint of series) {
+    const time = toMs(seriesPoint.timestamp)
+    if (time >= window.from && time <= window.to) {
+      points.push({ time, load: seriesPoint.load_kw, peak: seriesPoint.peak_kw })
+    }
+  }
+  return points
+}
+
+function stepLabel(onset: string, index: number, stepCount: number) {
+  const time = fmtUtcTime(toMs(onset))
+  return stepCount > 1 ? `Step ${index + 1} · ${time}` : `Change point · ${time}`
+}
+
+function PointTooltip({ point, capacity }: { point: Point; capacity: number }) {
+  return (
+    <div className="tooltip chart-tooltip">
+      <div className="muted">{fmtUtcTime(point.time)} UTC · click to analyse this time</div>
+      <div>
+        <span className="line-key" />
+        <strong>{fmtKw(point.load)}</strong> mean · {fmtPct((point.load / capacity) * 100)} of capacity
+      </div>
     </div>
   )
 }

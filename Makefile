@@ -14,7 +14,7 @@ help:
 	@echo "  ingest    run the ingesters against the telemetry publisher (needs BMS_WS_URL, BMS_TOKEN)"
 	@echo "  run-api   uvicorn dev server on :8000"
 	@echo "  web       Vite dev server for the frontend on :5173 (proxies /api to :8000)"
-	@echo "  test      run the Python tests"
+	@echo "  test      run the Python and frontend tests"
 	@echo "  clean     delete the local SQLite database"
 
 install:
@@ -47,6 +47,7 @@ web:
 
 test:
 	$(PYTHON) -m pytest
+	npm --prefix web test
 
 clean:
 	rm -f data/model_dc.db

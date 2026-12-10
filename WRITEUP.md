@@ -133,11 +133,14 @@ both work):
   same component draws the compact map on the analysis screen.
 - The details panel's link into the analysis.
 
-**Tests:** the suite went from 71 to 122 tests, all passing:
+**Tests:** the Python suite went from 71 to 122 tests, all passing:
 - unit tests of the analysis on synthetic data
 - one test using the simulator's own load model with a single-tenant spike
 - API tests against a seeded database
 - repository tests
+
+The frontend had no tests; it now has 11 (Vitest) for its logic: which racks
+to highlight and list, formatting and links. `make test` runs both.
 
 ## Running it
 
@@ -291,8 +294,9 @@ The README's steps work unchanged: `make install`, `make seed`,
    intervals for long windows; the before/after averages computed in SQL, and a
    time-series store (for example TimescaleDB continuous aggregates) in place
    of SQLite.
-7. **Frontend tests.** I checked the screens by hand in the browser; the repo
-   has no frontend test setup yet.
+7. **Component tests.** The frontend tests cover its logic (which racks to
+   show, formatting, links); the screens themselves I checked by hand in the
+   browser. Rendering tests would need a DOM test library.
 8. **Small polish:** the existing busway colour is close to the warning amber,
    and times are UTC only.
 

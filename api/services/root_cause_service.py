@@ -3,7 +3,6 @@ and hands them to the pure analysis in ``api.services.root_cause``. Also lists
 the devices worth analysing (alerts)."""
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Callable
 from datetime import datetime, timedelta
 
@@ -77,34 +76,16 @@ class RootCauseService:
         devices = [
             d for d in self._power.devices_for_datacenter(datacenter_id) if d.device_type in ALERT_TYPES
         ]
-        tree = self._rollup.tree(datacenter_id)
-        rows = self._power.load_by_minute_per_feeder(datacenter_id, end - timedelta(hours=hours), end)
-        if not rows:
+        loads = self._rollup.minute_loads(datacenter_id, end - timedelta(hours=hours), end)
+        if loads is None:
             return []
-        start = min(timestamp for _, timestamp, _ in rows)
-        minutes = int((max(timestamp for _, timestamp, _ in rows) - start).total_seconds() // 60) + 1
-        # Per-minute kW of every device feeding racks directly; everything above sums them.
-        direct: dict[int, np.ndarray] = defaultdict(lambda: np.zeros(minutes))
-        for feeder_id, timestamp, watts in rows:
-            direct[feeder_id][int((timestamp - start).total_seconds() // 60)] = watts / 1000.0
-        series: dict[int, np.ndarray] = {}
-
-        def load(device_id: int) -> np.ndarray:
-            if device_id not in series:
-                total = direct[device_id].copy() if device_id in direct else np.zeros(minutes)
-                for child in tree.children.get(device_id, []):
-                    if child not in tree.rack_pdu_ids:
-                        total += load(child)
-                series[device_id] = total
-            return series[device_id]
-
         live = self._rollup.live_loads(datacenter_id, now=now)
         alerts = []
         for device in devices:
             capacity = device.capacity_limit_kw
             if not capacity:
                 continue
-            kw = load(device.id)
+            kw = loads.kw[device.id]
             limit = capacity * threshold_pct / 100.0
             current = live.get(device.id)
             over_now = current is not None and current > limit
@@ -122,7 +103,7 @@ class RootCauseService:
                     current_pct=round(current / capacity * 100.0, 1) if current is not None else None,
                     peak_kw=round(float(kw[peak]), 3),
                     peak_pct=round(float(kw[peak]) / capacity * 100.0, 1),
-                    peak_at=start + timedelta(minutes=peak),
+                    peak_at=loads.start + timedelta(minutes=peak),
                     minutes_over=int((kw > limit).sum()),
                     over_now=over_now,
                 )

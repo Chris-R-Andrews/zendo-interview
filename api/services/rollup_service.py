@@ -11,6 +11,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+import numpy as np
 from sqlalchemy.orm import Session
 
 from api.repositories.power_repository import PowerRepository
@@ -131,7 +132,7 @@ class RollupService:
         return summaries
 
     def _rolled_up_by_minute(
-        self, tree: _Tree, device_ids: list[int]
+        self, tree: PowerTree, device_ids: list[int]
     ) -> dict[int, dict[datetime, float]]:
         """Per-minute watts for every device above the rack PDUs. Only devices that
         feed rack PDUs directly are queried; anything higher sums its children."""
@@ -156,19 +157,56 @@ class RollupService:
                 roll_up(device_id)
         return series
 
-    def tree(self, datacenter_id: int) -> _Tree:
+    def minute_loads(self, datacenter_id: int, start: datetime, end: datetime) -> MinuteLoads | None:
+        """Every upstream device's per-minute load over a window, in kW: one
+        grouped query for the devices feeding rack PDUs directly, and everything
+        above them summed from its children. None when nothing reported."""
+        rows = self.repo.load_by_minute_per_feeder(datacenter_id, start, end)
+        if not rows:
+            return None
+        first = min(timestamp for _, timestamp, _ in rows)
+        minutes = int((max(timestamp for _, timestamp, _ in rows) - first).total_seconds() // 60) + 1
+        direct: dict[int, np.ndarray] = defaultdict(lambda: np.zeros(minutes))
+        for feeder_id, timestamp, watts in rows:
+            direct[feeder_id][int((timestamp - first).total_seconds() // 60)] = watts / 1000.0
+        tree = self.tree(datacenter_id)
+        kw: dict[int, np.ndarray] = {}
+
+        def roll_up(device_id: int) -> np.ndarray:
+            if device_id not in kw:
+                total = direct[device_id].copy() if device_id in direct else np.zeros(minutes)
+                for child in tree.children.get(device_id, []):
+                    if child not in tree.rack_pdu_ids:
+                        total += roll_up(child)
+                kw[device_id] = total
+            return kw[device_id]
+
+        for device in self.repo.devices_for_datacenter(datacenter_id):
+            if device.id not in tree.rack_pdu_ids:
+                roll_up(device.id)
+        return MinuteLoads(first, kw)
+
+    def tree(self, datacenter_id: int) -> PowerTree:
         """The datacenter's power tree: who feeds whom, and which devices are rack PDUs."""
         return self._tree(datacenter_id, self.repo.devices_for_datacenter(datacenter_id))
 
-    def _tree(self, datacenter_id: int, devices: list[PowerDevice]) -> _Tree:
+    def _tree(self, datacenter_id: int, devices: list[PowerDevice]) -> PowerTree:
         children: dict[int, list[int]] = defaultdict(list)
         for conn in self.repo.connections_for_datacenter(datacenter_id):
             children[conn.source_id].append(conn.target_id)
-        return _Tree(children, {d.id for d in devices if d.device_type == "rack_pdu"})
+        return PowerTree(children, {d.id for d in devices if d.device_type == "rack_pdu"})
 
 
 @dataclass(frozen=True)
-class _Tree:
+class MinuteLoads:
+    """Per-minute kW by device: ``kw[device_id][i]`` is the minute ``start + i``."""
+    start: datetime
+    kw: dict[int, np.ndarray]
+
+
+@dataclass(frozen=True)
+class PowerTree:
+    """Who feeds whom in a datacenter, and which devices are the metered rack PDUs."""
     children: dict[int, list[int]]
     rack_pdu_ids: set[int]
 

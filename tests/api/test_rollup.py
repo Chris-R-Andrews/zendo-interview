@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from api.services.rollup_service import RollupService
 from db.models import (
     Datacenter,
     Owner,
@@ -147,3 +148,18 @@ def test_live_loads_give_every_reporting_device_its_share_of_capacity(client, tr
     assert loads[1]["utilization_pct"] == 90.0
     assert (loads[PDU_A]["load_kw"], loads[PDU_A]["utilization_pct"]) == (17.0, 85.0)
     assert loads[MSB]["utilization_pct"] == 17.0
+
+
+def test_minute_loads_roll_every_upstream_device_up_over_the_window(tree, base, session_factory):
+    with session_factory() as session:
+        loads = RollupService(session).minute_loads(1, base - timedelta(minutes=1), base + timedelta(minutes=5))
+
+    assert loads is not None and loads.start == base  # the reading two days earlier is outside it
+    assert list(loads.kw[PDU_A]) == [9.0, 11.0, 17.0]
+    assert list(loads.kw[MSB]) == [10.0, 12.0, 18.0]
+    assert set(loads.kw) == {MSB, PDU_A, PDU_B}  # rack PDUs are not rolled up
+
+
+def test_minute_loads_are_none_without_readings(tree, base, session_factory):
+    with session_factory() as session:
+        assert RollupService(session).minute_loads(1, base + timedelta(hours=1), base + timedelta(hours=2)) is None

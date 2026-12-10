@@ -93,27 +93,30 @@ def post_spike(body: dict) -> dict:
         ) from exc
 
 
-def add(spec: SpikeSpec) -> str:
+def add_spike(spec: SpikeSpec) -> str:
+    """Add the spike to the simulator, sized from the target's live load, and
+    describe what was added."""
     target = find(spec.target)
     load_kw, _ = live_kw(target)
     if load_kw is None or target.capacity_kw is None:
         raise SystemExit(f"No live load for {spec.target}. Is `make simulate` running?")
-    kw = round(target.capacity_kw * spec.to_pct / 100 - load_kw, 2)
-    if kw <= 0:
+    spike_kw = round(target.capacity_kw * spec.to_pct / 100 - load_kw, 2)
+    if spike_kw <= 0:
         return f"  {spec.target}: already above {spec.to_pct:g}%, skipped"
     spike = post_spike({
         "target_type": target.target_type,
         "target": target.name,
-        "kw": kw,
+        "kw": spike_kw,
         "client": spec.client,
         "start_offset_minutes": spec.start_offset_minutes,
         "ramp_minutes": spec.ramp_minutes,
     })
-    racks = rack_names(spike["device_ids"])
+    racks = ", ".join(rack_names(spike["device_ids"]))
+    only_tenant = f" ({spec.client} racks only)" if spec.client else ""
+    start_time = spike["start"][11:16]
     return (
-        f"  spike {spike['id']}: +{kw:,.1f} kW on {spec.target}"
-        f"{f' ({spec.client} racks only)' if spec.client else ''}, "
-        f"from {spike['start'][11:16]} UTC, {spike['rack_count']} racks: {', '.join(racks)}"
+        f"  spike {spike['id']}: +{spike_kw:,.1f} kW on {spec.target}{only_tenant}, "
+        f"from {start_time} UTC, {spike['rack_count']} racks: {racks}"
     )
 
 
@@ -128,7 +131,7 @@ def main() -> None:
         print(f"{scenario.key}. {scenario.title}\n   Expected: {scenario.expected}")
         if not args.list:
             for spec in scenario.spikes:
-                print(add(spec))
+                print(add_spike(spec))
         print()
 
 

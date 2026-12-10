@@ -31,11 +31,15 @@ class ReadingColumns:
     @classmethod
     def from_rows(cls, rows: Iterable[tuple[int, datetime, float]]) -> ReadingColumns:
         """From (device_id, timestamp, watts) tuples."""
-        rows = list(rows)
+        device_ids, timestamps, watts = [], [], []
+        for device_id, timestamp, reading_watts in rows:
+            device_ids.append(device_id)
+            timestamps.append(timestamp)
+            watts.append(reading_watts)
         return cls(
-            np.array([r[0] for r in rows], dtype=np.int64),
-            np.array([r[1] for r in rows], dtype="datetime64[us]"),
-            np.array([r[2] for r in rows], dtype=np.float64),
+            np.array(device_ids, dtype=np.int64),
+            np.array(timestamps, dtype="datetime64[us]"),
+            np.array(watts, dtype=np.float64),
         )
 
 
@@ -134,31 +138,36 @@ class PowerRepository:
         the timestamps (stored as ISO text in SQLite) in one pass instead."""
         if not device_ids:
             return ReadingColumns.from_rows([])
-        # Same index choice as ``load_by_minute``: per device for a handful, the
-        # timestamp index across many.
-        device = "device_id" if len(device_ids) <= self.PER_DEVICE_LOOKUP_MAX else "device_id + 0"
+        # As in ``load_by_minute``: the device index for a handful of devices; for
+        # many, "device_id + 0" stops SQLite using it, so it scans by timestamp.
+        uses_device_index = len(device_ids) <= self.PER_DEVICE_LOOKUP_MAX
+        device_column = "device_id" if uses_device_index else "device_id + 0"
         placeholders = ", ".join("?" * len(device_ids))
-        # The column's own formatting, so the bounds compare like the stored text.
-        dialect = self.session.get_bind().dialect
-        stored = PowerReading.timestamp.type.dialect_impl(dialect).bind_processor(dialect)
         cursor = self.session.connection().connection.cursor()
         try:
             cursor.execute(
                 "SELECT device_id, timestamp, watts FROM power_readings"
-                f" WHERE {device} IN ({placeholders}) AND timestamp >= ? AND timestamp <= ?",
-                [*device_ids, stored(start), stored(end)],
+                f" WHERE {device_column} IN ({placeholders}) AND timestamp >= ? AND timestamp <= ?",
+                [*device_ids, self._as_stored_timestamp(start), self._as_stored_timestamp(end)],
             )
             rows = cursor.fetchall()
         finally:
             cursor.close()
         if not rows:
             return ReadingColumns.from_rows([])
-        ids, timestamps, watts = zip(*rows, strict=True)
+        device_ids_column, timestamps_column, watts_column = zip(*rows, strict=True)
         return ReadingColumns(
-            np.fromiter(ids, dtype=np.int64, count=len(ids)),
-            np.array(timestamps, dtype="datetime64[us]"),
-            np.fromiter(watts, dtype=np.float64, count=len(watts)),
+            np.fromiter(device_ids_column, dtype=np.int64, count=len(rows)),
+            np.array(timestamps_column, dtype="datetime64[us]"),
+            np.fromiter(watts_column, dtype=np.float64, count=len(rows)),
         )
+
+    def _as_stored_timestamp(self, moment: datetime) -> str:
+        """``moment`` in the text form SQLite stores timestamps in, so a raw query
+        compares like with like."""
+        dialect = self.session.get_bind().dialect
+        timestamp_type = PowerReading.timestamp.type.dialect_impl(dialect)
+        return timestamp_type.bind_processor(dialect)(moment)
 
     def load_by_minute_per_feeder(
         self, datacenter_id: int, start: datetime, end: datetime
@@ -166,20 +175,20 @@ class PowerRepository:
         """Total watts per minute for every device that feeds rack PDUs directly
         (the PDUs), in one grouped query: (feeder_id, timestamp, watts). Devices
         above them are sums of these."""
-        rack_pdu = select(PowerDevice.id).where(
+        rack_pdu_ids = select(PowerDevice.id).where(
             PowerDevice.datacenter_id == datacenter_id, PowerDevice.device_type == "rack_pdu"
         )
         rows = self.session.execute(
             select(PowerConnection.source_id, PowerReading.timestamp, func.sum(PowerReading.watts))
             .join(PowerConnection, PowerConnection.target_id == PowerReading.device_id)
             .where(
-                PowerConnection.target_id.in_(rack_pdu),
+                PowerConnection.target_id.in_(rack_pdu_ids),
                 PowerReading.timestamp >= start,
                 PowerReading.timestamp <= end,
             )
             .group_by(PowerConnection.source_id, PowerReading.timestamp)
         )
-        return [(feeder_id, timestamp, watts) for feeder_id, timestamp, watts in rows]
+        return [tuple(row) for row in rows]
 
     def latest_samples(
         self, device_ids: set[int], since: datetime

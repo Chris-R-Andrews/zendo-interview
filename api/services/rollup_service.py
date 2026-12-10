@@ -96,16 +96,14 @@ class RollupService:
 
     def live_utilization(self, datacenter_id: int, *, now: datetime | None = None) -> list[DeviceLoadNow]:
         """Every reporting device's load now and its share of its capacity."""
-        capacity = {d.id: d.capacity_limit_kw for d in self.repo.devices_for_datacenter(datacenter_id)}
-        return [
-            DeviceLoadNow(
-                device_id=device_id,
-                load_kw=round(kw, 3),
-                utilization_pct=round(kw / capacity[device_id] * 100.0, 2),
-            )
-            for device_id, kw in self.live_loads(datacenter_id, now=now).items()
-            if capacity.get(device_id)
-        ]
+        capacity_kw = {d.id: d.capacity_limit_kw for d in self.repo.devices_for_datacenter(datacenter_id)}
+        loads = []
+        for device_id, load_kw in self.live_loads(datacenter_id, now=now).items():
+            if not capacity_kw.get(device_id):
+                continue
+            utilization_pct = round(load_kw / capacity_kw[device_id] * 100.0, 2)
+            loads.append(DeviceLoadNow(device_id=device_id, load_kw=round(load_kw, 3), utilization_pct=utilization_pct))
+        return loads
 
     def datacenter_utilization(self, datacenter_id: int) -> list[DeviceUtilization]:
         """Peak/mean load and time over 80% of capacity for every device in the
@@ -164,27 +162,13 @@ class RollupService:
         rows = self.repo.load_by_minute_per_feeder(datacenter_id, start, end)
         if not rows:
             return None
-        first = min(timestamp for _, timestamp, _ in rows)
-        minutes = int((max(timestamp for _, timestamp, _ in rows) - first).total_seconds() // 60) + 1
-        direct: dict[int, np.ndarray] = defaultdict(lambda: np.zeros(minutes))
-        for feeder_id, timestamp, watts in rows:
-            direct[feeder_id][int((timestamp - first).total_seconds() // 60)] = watts / 1000.0
+        feeder_loads = _feeder_minute_loads(rows)
         tree = self.tree(datacenter_id)
-        kw: dict[int, np.ndarray] = {}
-
-        def roll_up(device_id: int) -> np.ndarray:
-            if device_id not in kw:
-                total = direct[device_id].copy() if device_id in direct else np.zeros(minutes)
-                for child in tree.children.get(device_id, []):
-                    if child not in tree.rack_pdu_ids:
-                        total += roll_up(child)
-                kw[device_id] = total
-            return kw[device_id]
-
+        kw_by_device: dict[int, np.ndarray] = {}
         for device in self.repo.devices_for_datacenter(datacenter_id):
             if device.id not in tree.rack_pdu_ids:
-                roll_up(device.id)
-        return MinuteLoads(first, kw)
+                _roll_up_minutes(device.id, tree, feeder_loads, kw_by_device)
+        return MinuteLoads(feeder_loads.start, kw_by_device)
 
     def tree(self, datacenter_id: int) -> PowerTree:
         """The datacenter's power tree: who feeds whom, and which devices are rack PDUs."""
@@ -211,7 +195,11 @@ class PowerTree:
     rack_pdu_ids: set[int]
 
     def parent_of(self) -> dict[int, int]:
-        return {child: parent for parent, children in self.children.items() for child in children}
+        parent_by_child = {}
+        for parent_id, child_ids in self.children.items():
+            for child_id in child_ids:
+                parent_by_child[child_id] = parent_id
+        return parent_by_child
 
     def leaves_under(self, device_id: int) -> set[int]:
         """The rack PDUs at or beneath ``device_id``."""
@@ -223,6 +211,40 @@ class PowerTree:
                 leaves.add(node)
             stack.extend(self.children.get(node, []))
         return leaves
+
+
+def _feeder_minute_loads(rows: list[tuple[int, datetime, float]]) -> MinuteLoads:
+    """(feeder_id, timestamp, watts) rows as a kW array per feeder, one entry per
+    minute from the first timestamp to the last; zero where none reported."""
+    first = min(timestamp for _, timestamp, _ in rows)
+    last = max(timestamp for _, timestamp, _ in rows)
+    minutes = _minutes_between(first, last) + 1
+    kw_by_feeder: dict[int, np.ndarray] = {}
+    for feeder_id, timestamp, watts in rows:
+        if feeder_id not in kw_by_feeder:
+            kw_by_feeder[feeder_id] = np.zeros(minutes)
+        kw_by_feeder[feeder_id][_minutes_between(first, timestamp)] = watts / 1000.0
+    return MinuteLoads(first, kw_by_feeder)
+
+
+def _roll_up_minutes(
+    device_id: int, tree: PowerTree, feeder_loads: MinuteLoads, kw_by_device: dict[int, np.ndarray]
+) -> np.ndarray:
+    """A device's per-minute kW: its own racks' total (if it feeds racks) plus
+    every device beneath it. Each device is summed once, into ``kw_by_device``."""
+    if device_id in kw_by_device:
+        return kw_by_device[device_id]
+    minutes = len(next(iter(feeder_loads.kw.values())))
+    total_kw = feeder_loads.kw[device_id].copy() if device_id in feeder_loads.kw else np.zeros(minutes)
+    for child_id in tree.children.get(device_id, []):
+        if child_id not in tree.rack_pdu_ids:
+            total_kw += _roll_up_minutes(child_id, tree, feeder_loads, kw_by_device)
+    kw_by_device[device_id] = total_kw
+    return total_kw
+
+
+def _minutes_between(start: datetime, end: datetime) -> int:
+    return int((end - start).total_seconds() // 60)
 
 
 def _bucket(minutes: list[tuple[datetime, float]], bucket_minutes: int) -> list[SeriesPoint]:

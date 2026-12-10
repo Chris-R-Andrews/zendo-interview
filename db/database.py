@@ -28,6 +28,10 @@ engine = create_engine(
 )
 
 
+MEMORY_MAP_BYTES = 1024**3
+PAGE_CACHE_KIB = 64 * 1024  # per connection
+
+
 def configure_sqlite(engine: Engine) -> None:
     """Connection settings for SQLite, applied to every new connection.
 
@@ -42,12 +46,12 @@ def configure_sqlite(engine: Engine) -> None:
         return
 
     @event.listens_for(engine, "connect")
-    def _pragmas(dbapi_connection, _record) -> None:
+    def apply_pragmas(dbapi_connection, _connection_record) -> None:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA synchronous=NORMAL")
-        cursor.execute("PRAGMA mmap_size=1073741824")  # 1 GiB
-        cursor.execute("PRAGMA cache_size=-65536")  # 64 MiB, per connection
+        cursor.execute(f"PRAGMA mmap_size={MEMORY_MAP_BYTES}")
+        cursor.execute(f"PRAGMA cache_size=-{PAGE_CACHE_KIB}")  # negative: KiB, not pages
         cursor.close()
 
 

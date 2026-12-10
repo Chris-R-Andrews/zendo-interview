@@ -166,6 +166,17 @@ The README's steps work unchanged: `make install`, `make seed`,
   - a ramp split into three
   - a small second step missed at 5% (hence 3%)
   They are not validated on real telemetry (see Next steps).
+- **Tried to simplify rise detection, and kept it.** On review, its stacked
+  rules (walk back to a ramp's start twice, then nudge forward on sharp steps)
+  looked like overfitting, so I tried removing them and scored every simulator
+  spike at fixed times:
+  - without the forward nudge, every sharp step is placed about 5 minutes
+    early, and 9 tests fail
+  - with one walk-back instead of two, a 60-minute ramp splits into two steps
+  - walking back until the onset stops moving places a 3-hour ramp 15 minutes
+    late instead of 8
+
+  Each rule earns its place, and the existing tests catch removing any of them.
 - **The summary reports kW, not percentages.** When other racks fall, the
   abnormal racks can be "121% of the increase", which reads as an error. kW for
   the abnormal racks plus kW for the rest always adds up and always reads

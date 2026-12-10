@@ -154,6 +154,8 @@ def _latest_rise(x: np.ndarray, min_step_kw: float) -> int | None:
     current = float(x[max(split, n - CURRENT_MINUTES):].mean())
     # A ramp splits midway: walk back to where it began, then re-measure the
     # level before it. Twice, since the first baseline includes some of the ramp.
+    # (Tested 2026-12-10: one pass splits a 60-minute ramp into two steps;
+    # repeating until the onset stops moving places a 3-hour ramp later.)
     smooth = _rolling_mean(x, SMOOTH_MINUTES)
     onset = split
     for _ in range(2):
@@ -162,7 +164,8 @@ def _latest_rise(x: np.ndarray, min_step_kw: float) -> int | None:
         while onset > BASELINE_MINUTES and smooth[onset - 1] > threshold:
             onset -= 1
     # The centred mean starts rising half a window early on a sharp step: move
-    # forward to the first minute that is itself above the threshold.
+    # forward to the first minute that is itself above the threshold. (Without
+    # this, every sharp step is placed about 5 minutes early.)
     while onset < split and x[onset] <= threshold:
         onset += 1
     # The rise is measured from the level just before the onset, not the hour's

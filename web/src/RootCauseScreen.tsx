@@ -16,7 +16,7 @@ const LOOKBACKS = [3, 6, 12, 24]
 const DEFAULT_LOOKBACK = 6
 const LONGEST_LOOKBACK = LOOKBACKS[LOOKBACKS.length - 1]
 
-/** What is analysed, as kept in the URL: #/analysis?device=…&at=…&lookback=… */
+/** The device, time and lookback being analysed. Stored in the URL, e.g. #/analysis?device=…&at=…&lookback=… */
 interface Selection {
   deviceId: number | null
   at: string | null // naive UTC ISO, as the API speaks it; null for now
@@ -43,10 +43,10 @@ function showSelection(selection: Selection) {
   window.location.hash = `#/analysis${params.size ? `?${params}` : ''}`
 }
 
-/** Naive UTC ISO to the minute, as the API expects for `at`. */
+/** A date in the format the API expects: UTC, to the minute, without a time zone. */
 const toApiTime = (date: Date) => date.toISOString().slice(0, 16)
 
-/** An alert still over now is analysed live; one that has passed, at its peak. */
+/** The time to analyse for an alert: now if the device is still over, otherwise when it peaked. */
 const analysisTimeFor = (alert: DeviceAlert) => (alert.over_now ? null : alert.peak_at.slice(0, 16))
 
 export function RootCauseScreen({ datacenterId, params }: { datacenterId: number; params: URLSearchParams }) {
@@ -177,8 +177,8 @@ function useRackFocus(): RackFocus {
   }
 }
 
-/** The analysed rack at a selected floor space; null for anything else, such
- * as a cabinet or a rack beneath another device. */
+/** The rack in the analysis that was clicked on the map, or null if the click
+ * was on something else. */
 function analysedRackAt(selected: FloorSelection, floor: FetchState<DatacenterFloor>, analysis: RootCauseAnalysis) {
   if (selected.kind !== 'rack' || floor.status !== 'ok') return null
   for (const suite of floor.data.suites) {

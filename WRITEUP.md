@@ -129,8 +129,7 @@ both work):
   same component draws the compact map on the analysis screen.
 - The details panel's link into the analysis.
 
-**Tests:** the suite went from 71 to 116 tests: 114 pass, and 2 are strict
-expected failures that pin a known bug (below):
+**Tests:** the suite went from 71 to 117 tests, all passing:
 - unit tests of the analysis on synthetic data
 - one test using the simulator's own load model with a single-tenant spike
 - API tests against a seeded database
@@ -178,6 +177,15 @@ The README's steps work unchanged: `make install`, `make seed`,
     late instead of 8
 
   Each rule earns its place, and the existing tests catch removing any of them.
+- **A sudden jump is treated differently from a gradual ramp.** Pinning the
+  test clock showed that a spike landing on the morning climb was joined to
+  that climb and dated 1–2 hours early. Now, if most of a rise happens within
+  3 minutes, it is a jump: its start is measured against the load just before
+  it, and it is never joined to an earlier ramp. The spike test now passes at
+  every hour of the day, and the 15 simulator incidents score as before. The
+  trade-off: where two incidents overlap on one device, the earlier one can
+  now fall partly inside the later one's baseline. A UPS with a 3-hour ramp
+  and a spike 50 minutes into it flags 22 racks instead of 27.
 - **The summary reports kW, not percentages.** When other racks fall, the
   abnormal racks can be "121% of the increase", which reads as an error. kW for
   the abnormal racks plus kW for the rest always adds up and always reads
@@ -251,40 +259,34 @@ The README's steps work unchanged: `make install`, `make seed`,
 
 ## What I'd do next
 
-1. **Fix a spike that lands on the morning climb.** Pinning the test clock
-   showed that a spike starting while the daily load is still ramping up is
-   joined to that ramp and dated 1–2 hours early (spikes at 09:07 and 12:07
-   UTC). Two strict expected-failure tests cover it. The cause is
-   `_merge_continuing_ramps`, which joins rises with no plateau between them;
-   a likely fix is to stop joining two rises whose slopes differ sharply.
-2. **Alert on racks over their own rating, and say which tenant caused each
+1. **Alert on racks over their own rating, and say which tenant caused each
    step.** A single rack at 112% of its rating is invisible at its PDU (2% of
    300 kW) and not in the alert list, although the floor plan shows it red. And
    when two tenants cause two steps, the summary names both but not which step
    was whose.
-3. **Compare tenants with their contracts.** `client_contracts` holds each
+2. **Compare tenants with their contracts.** `client_contracts` holds each
    tenant's contracted power per hall. "Nimbus Systems is 40 kW over its
    contracted 200 kW in Hall B" is a strong, actionable "why", and the data is
    already there.
-4. **Record what changed, not just when.** Bringing in change records
+3. **Record what changed, not just when.** Bringing in change records
    (deployments, moves, work orders) and showing them on the chart would turn
    "a rise at 22:23" into "the rise at 22:23 followed ticket X".
-5. **Analyse the MSB from its UPSs.** At the MSB the smallest detectable step
+4. **Analyse the MSB from its UPSs.** At the MSB the smallest detectable step
    (3% of capacity) is 360 kW, so a single-hall incident never registers there,
    and the analysis takes 1.3 s. Better: find the step in the MSB's total,
    attribute it to UPSs, then analyse only the UPS that rose.
-6. **Validate the thresholds on real telemetry.** They may need to be set per
+5. **Validate the thresholds on real telemetry.** They may need to be set per
    site. Pin down ramp onsets more precisely too: a ramp is reported a few
    minutes after it starts. Fitting a piecewise-linear model would locate the
    knee.
-7. **Prepare for scale.** At much larger sites or longer windows: the per-PDU
+6. **Prepare for scale.** At much larger sites or longer windows: the per-PDU
    roll-up I benchmarked (alerts 1.26 s → 0.17 s), maintained at ingest; coarser
    intervals for long windows; the before/after averages computed in SQL, and a
    time-series store (for example TimescaleDB continuous aggregates) in place
    of SQLite.
-8. **Frontend tests.** I checked the screens by hand in the browser; the repo
+7. **Frontend tests.** I checked the screens by hand in the browser; the repo
    has no frontend test setup yet.
-9. **Small polish:** the existing busway colour is close to the warning amber,
+8. **Small polish:** the existing busway colour is close to the warning amber,
    and times are UTC only.
 
 ## How I used AI tools

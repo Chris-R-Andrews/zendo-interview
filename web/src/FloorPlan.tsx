@@ -19,10 +19,10 @@ const FOCUS_PADDING = 6.0 // metres around highlighted racks when zooming to the
 const WARNING_PCT = 80 // of capacity: drawn amber; above 100%, red
 const COMPACT_ASPECT = 1.5 // width over height of the compact map's view
 
-/** Each device's load now, by device id (rack PDUs included). */
+/** Each device's current load, by device id. */
 export type LiveLoads = Map<number, DeviceLoadNow>
 
-/** The class for a device's load against its capacity, if it needs one. */
+/** The CSS class for a device above 80% or above its capacity, or null. */
 function loadClass(load: DeviceLoadNow | undefined): string | null {
   if (!load) return null
   if (load.utilization_pct > 100) return 'over-capacity'
@@ -32,12 +32,11 @@ function loadClass(load: DeviceLoadNow | undefined): string | null {
 
 export type FloorSelection = { kind: 'rack'; spaceId: number } | { kind: 'device'; deviceId: number }
 
-/** Racks to pick out, from a root cause analysis: each with its load change. The
- * plan zooms to them and dims every rack that is neither one of them nor fed
- * by the analysed device. */
+/** What to show from a root cause analysis: the analysed device and the racks
+ * to highlight. The plan zooms to those racks and dims the rest. */
 export interface FloorHighlight {
   deviceId: number // the analysed device: lit like a selection
-  // By rack id; `note` replaces the tooltip's default "+x kW from baseline" line.
+  // By rack id. `note` replaces the default tooltip text.
   racks: Map<number, { changeKw: number; note?: string }>
   focusRackId?: number | null // one rack picked out, e.g. the one hovered in a table
 }
@@ -56,10 +55,10 @@ interface Props {
   selection: FloorSelection | null
   onSelect: (selection: FloorSelection) => void
   highlight?: FloorHighlight | null
-  /** Live loads: racks and cabinets above 80% of capacity are marked. Not drawn
-   * while an analysis is highlighted, so its racks stand out alone. */
+  /** Current loads, used to mark racks and cabinets above 80%. Not shown while
+   * an analysis is highlighted. */
   loads?: LiveLoads | null
-  /** A small inline map: no instructions line, only the reset button. */
+  /** A smaller map without the instructions line. */
   compact?: boolean
 }
 
@@ -295,8 +294,8 @@ function layoutSuite(suite: SuiteFloor) {
   return { suite, placed, busways, rowLabels }
 }
 
-/** The device whose busways are lit: the selected one, or with nothing
- * selected, the analysed one. */
+/** The device whose busways to light up: the selected device, or the analysed
+ * device if nothing is selected. */
 function litDeviceId(selection: FloorSelection | null, highlight: FloorHighlight | null): number | null {
   if (selection?.kind === 'device') return selection.deviceId
   if (selection === null) return highlight?.deviceId ?? null
@@ -307,8 +306,8 @@ function highlightNote(highlighted: { changeKw: number; note?: string }) {
   return highlighted.note ?? `${fmtDeltaKw(highlighted.changeKw)} from baseline · above normal range`
 }
 
-/** A view of the highlighted racks with some floor around them; with none
- * highlighted, of every space the device feeds. Null when none is placed. */
+/** The area to zoom to: the highlighted racks, or if there are none, everything
+ * the device feeds. Null if none of them has a position on the plan. */
 function focusOn(floor: DatacenterFloor, highlight: FloorHighlight, aspect: number): ViewBox | null {
   const fedSpaces = highlight.racks.size > 0 ? null : spacesFedBy(floor, highlight.deviceId)
   const isInFocus = (space: FloorSpace) =>
@@ -337,7 +336,7 @@ function viewAround(points: Point[], aspect: number): ViewBox {
   return { x: centreX - width / 2, y: centreY - height / 2, width, height }
 }
 
-/** Every space on a busway fed by the device or by the cabinets it feeds. */
+/** The spaces fed by the device, directly or through the cabinets it feeds. */
 function spacesFedBy(floor: DatacenterFloor, deviceId: number): Set<number> {
   const feeders = new Set([deviceId])
   for (const suite of floor.suites) {
@@ -359,7 +358,7 @@ function sameView(a: ViewBox, b: ViewBox) {
   return close(a.width, b.width) && close(a.x, b.x) && close(a.y, b.y)
 }
 
-/** Keep a view inside `bounds`, at the given aspect ratio and zoom limits. */
+/** Adjust a view so it stays inside `bounds` and within the zoom limits. */
 function clampView(next: ViewBox, bounds: ViewBox, aspect: number): ViewBox {
   const widest = Math.min(bounds.width, bounds.height * aspect)
   const width = Math.min(Math.max(next.width, widest / MAX_ZOOM), widest)
@@ -372,9 +371,9 @@ function clampView(next: ViewBox, bounds: ViewBox, aspect: number): ViewBox {
   }
 }
 
-/** Wheel zooms about the cursor and dragging pans, both kept inside `bounds`.
- * Starts at `focus` when given, else the whole building. Reset returns to the
- * whole building, or with `resetToFocus`, to where it started. */
+/** Zoom with the mouse wheel and pan by dragging. Starts zoomed to `focus` if
+ * given, otherwise shows the whole building. Reset goes back to the whole
+ * building, or to `focus` if `resetToFocus` is set. */
 function useZoomPan(bounds: ViewBox, aspect: number, focus: ViewBox | null = null, resetToFocus = false) {
   const initial = focus ?? bounds
   const [view, setView] = useState(() => clampView(initial, bounds, aspect))
@@ -487,7 +486,7 @@ function Tooltip({ hover }: { hover: Hover }) {
   )
 }
 
-/** Load now and share of capacity, flagged when above 80% or above capacity. */
+/** The current load and percentage of capacity, highlighted when above 80%. */
 function LoadLine({ load }: { load: DeviceLoadNow | null }) {
   if (!load) return null
   const level = loadClass(load)

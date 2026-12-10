@@ -1,11 +1,11 @@
 /** Links between screens, as URL hashes. */
 
-/** Root cause analysis of a device, optionally at a past time (naive UTC) and lookback. */
+/** A link to a device's root cause analysis, optionally at a past time and with a lookback. */
 export function analysisHref(deviceId: number, at?: string | null, lookback?: number | null) {
   return `#/analysis?${query('device', deviceId, at, lookback)}`
 }
 
-/** The floor plan with a device's root cause analysis drawn on it. */
+/** A link to the floor plan with a device's analysis highlighted. */
 export function floorAnalysisHref(deviceId: number, at?: string | null, lookback?: number | null) {
   return `#/floor?${query('analysis', deviceId, at, lookback)}`
 }

@@ -1,6 +1,5 @@
-"""Root cause analysis read-model: loads a device's readings and rack context,
-and hands them to the pure analysis in ``api.services.root_cause``. Also lists
-the devices worth analysing (alerts)."""
+"""Loads what the root cause analysis needs from the database and runs it.
+Also lists the devices that are over their alert threshold."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -30,8 +29,8 @@ class RootCauseService:
     def analyse(
         self, device_id: int, *, at: datetime | None = None, lookback_hours: float = 6.0
     ) -> RootCauseAnalysis | None:
-        """Explain the device's load at ``at`` (default now): when it rose within
-        the preceding ``lookback_hours``, and which racks the rise comes from."""
+        """Analyse the device's load at ``at`` (now, if not given), looking for
+        rises in the ``lookback_hours`` before it."""
         device = self._power.get(device_id)
         if device is None:
             return None
@@ -56,8 +55,8 @@ class RootCauseService:
     def _downstream_grouping(
         self, device_type: str, datacenter_id: int, tree: PowerTree
     ) -> tuple[str | None, Callable[[RackContext], str | None]]:
-        """What a device's racks are grouped by one level down, and how to name a
-        rack's group: the MSB's UPSs, a UPS's PDUs, or a PDU's rows."""
+        """How to group the racks under a device: an MSB's racks by UPS, a
+        UPS's racks by PDU, and a PDU's racks by row."""
         if device_type == "msb":
             device_names = {d.id: d.name for d in self._power.devices_for_datacenter(datacenter_id)}
             parent_of = tree.parent_of()
@@ -92,8 +91,8 @@ class RootCauseService:
         self, datacenter_id: int, *, hours: float = 24.0, threshold_pct: float = 80.0,
         now: datetime | None = None,
     ) -> list[DeviceAlert]:
-        """Every MSB, UPS and PDU above ``threshold_pct`` of capacity now or at any
-        minute in the last ``hours``: over now first, then by peak."""
+        """Every MSB, UPS and PDU that is above ``threshold_pct`` of its
+        capacity now, or was in the last ``hours``. Devices over now come first."""
         end = now or utcnow()
         minute_loads = self._rollup.minute_loads(datacenter_id, end - timedelta(hours=hours), end)
         if minute_loads is None:
@@ -113,7 +112,7 @@ class RootCauseService:
 def _alert_for(
     device: PowerDevice, minute_loads: MinuteLoads, live_kw: float | None, threshold_pct: float
 ) -> DeviceAlert | None:
-    """An alert if the device is over the threshold now or was at any minute."""
+    """An alert for the device, or None if it was never over the threshold."""
     capacity_kw = device.capacity_limit_kw
     threshold_kw = capacity_kw * threshold_pct / 100.0
     kw_by_minute = minute_loads.kw[device.id]
@@ -139,5 +138,5 @@ def _alert_for(
 
 
 def _most_urgent_first(alert: DeviceAlert) -> tuple[bool, float, float]:
-    """Over now before not; then the highest load now; then the highest peak."""
+    """Sort key: devices over now first, then by load now, then by peak load."""
     return (not alert.over_now, -(alert.current_pct or 0.0), -alert.peak_pct)

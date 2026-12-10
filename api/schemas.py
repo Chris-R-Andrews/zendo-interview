@@ -39,8 +39,7 @@ class DeviceSeries(BaseModel):
 
 
 class DeviceLoadNow(BaseModel):
-    """One device's load right now, for colouring the floor plan: rack PDUs from
-    their latest sample, everything above them rolled up."""
+    """A device's current load, used to colour the floor plan."""
     device_id: int
     load_kw: float
     utilization_pct: float           # load_kw / capacity_limit_kw * 100
@@ -170,8 +169,7 @@ class SuiteUpdate(BaseModel):
 
 
 class RackChange(BaseModel):
-    """One rack's share of a device's load change: mean load over the baseline
-    period against the current period."""
+    """How one rack's load changed between the baseline and now."""
     rack_id: int
     rack_name: str | None
     client_name: str | None
@@ -190,7 +188,7 @@ class RackChange(BaseModel):
 
 
 class GroupChange(BaseModel):
-    """The load change of a group of racks: a tenant, a downstream device or a row."""
+    """How the load of a group of racks changed. A group is a tenant, a device or a row."""
     key: str
     baseline_kw: float
     current_kw: float
@@ -202,15 +200,15 @@ class GroupChange(BaseModel):
 
 
 class LoadStep(BaseModel):
-    """A sustained rise in the device's load, from where it began to rise."""
+    """A rise in the device's load: when it started and by how much."""
     onset: datetime                  # UTC
     change_kw: float
 
 
 class RootCauseAnalysis(BaseModel):
-    """Why a device's load is where it is: when it rose, and which racks, tenants
-    and downstream devices the rise comes from. Rack changes sum exactly to the
-    device's change, since only rack PDUs are metered."""
+    """Why a device's load is what it is: when it went up, and which racks,
+    tenants and devices below it the increase came from. The rack changes add
+    up to the device's change."""
     device_id: int
     name: str
     device_type: str
@@ -237,8 +235,8 @@ class RootCauseAnalysis(BaseModel):
 
 
 class DeviceAlert(BaseModel):
-    """An upstream device (MSB, UPS or PDU) above the alert threshold now, or at
-    some point in the window: a candidate for root cause analysis."""
+    """An MSB, UPS or PDU that is over the alert threshold now, or was at some
+    point in the last 24 hours."""
     device_id: int
     name: str
     device_type: str

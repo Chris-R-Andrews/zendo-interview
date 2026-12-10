@@ -3,10 +3,10 @@ import { fmtDeltaKw, fmtKw, fmtPct, fmtShareOfRise } from './format'
 
 const MAX_GROUPS = 5
 
-/** A breakdown by tenant or downstream group: each group's change from
- * baseline after a rise, or its share of the current load without one. The
- * largest few groups are listed, plus any with racks above their normal range;
- * the rest are summed into one row. */
+/** A table of load by group (tenant, device or row). After a rise it shows how
+ * much each group changed; without a rise, each group's share of the load.
+ * Shows the five largest groups and any group with a flagged rack; the rest
+ * are added up in one row. */
 export function Breakdown({ title, groups, rose }: { title: string; groups: GroupChange[]; rose: boolean }) {
   const listed = groups.filter((group, rank) => rank < MAX_GROUPS || group.abnormal_rack_count > 0)
   const rest = groups.filter((group) => !listed.includes(group))

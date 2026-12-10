@@ -130,7 +130,7 @@ def analyse(client, device_id, **params):
 
 def test_a_pdus_rise_is_traced_to_the_tenant_and_racks_that_caused_it(client, seeded, end):
     a = analyse(client, PDU_1)
-    [step] = a["steps"]
+    step = a["steps"][-1]  # earlier steps can be the daily cycle's own rise
     onset = end - timedelta(minutes=SPIKE_MINUTES_AGO)
     assert abs((step_time(step) - onset).total_seconds()) <= 60
     assert {r["rack_id"] for r in a["racks"] if r["abnormal"]} == seeded.device_ids
@@ -142,15 +142,11 @@ def test_a_pdus_rise_is_traced_to_the_tenant_and_racks_that_caused_it(client, se
     assert sum(r["change_kw"] for r in a["racks"]) == pytest.approx(a["change_kw"], abs=0.05)
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Known bug: a spike on the daily cycle's morning climb is joined to that climb by "
-    "_merge_ramps, so its onset is reported hours early (racks and tenant stay right)."
-))
 @pytest.mark.parametrize("now", [datetime(2026, 1, 15, 9, 7, 30), datetime(2026, 1, 15, 12, 7, 30)], indirect=True)
 def test_a_spike_on_the_morning_climb_is_found_at_its_onset(client, seeded, end):
     a = analyse(client, PDU_1)
     onset = end - timedelta(minutes=SPIKE_MINUTES_AGO)
-    assert abs((step_time(a["steps"][-1]) - onset).total_seconds()) <= 120
+    assert abs((step_time(a["steps"][-1]) - onset).total_seconds()) <= 60
 
 
 def test_a_ups_rise_is_broken_down_by_pdu(client, seeded):

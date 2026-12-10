@@ -15,7 +15,7 @@ interface Props {
   /** The device whose load is charted: for a rack, the rack PDU in its space. */
   deviceId: number
   onClose: () => void
-  /** Offer root cause analysis of the device (PDUs, UPSs and the MSB). */
+  /** Show a link to the device's root cause analysis. */
   analysable?: boolean
   /** The selection's metadata, as a <dl>. */
   children: ReactNode

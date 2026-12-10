@@ -110,7 +110,7 @@ export interface DeviceSeries {
   points: SeriesPoint[]
 }
 
-/** A device's load now as a share of its capacity; rack PDUs included. */
+/** A device's current load and its percentage of capacity. */
 export interface DeviceLoadNow {
   device_id: number
   load_kw: number

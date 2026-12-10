@@ -5,8 +5,8 @@ import { useFetch } from './useFetch'
 const ALERTS_REFRESH_MS = 30_000
 const ANALYSABLE_TYPES = ['msb', 'ups', 'pdu'] as const
 
-/** Devices above 80% now, then those that were earlier in the last 24 hours
- * (folded away unless the selected device is among them). */
+/** Devices above 80% now, then devices that were above 80% earlier in the last
+ * 24 hours. The earlier list is collapsed unless the selected device is in it. */
 export function AlertList({
   datacenterId,
   selectedId,
@@ -84,7 +84,7 @@ function AlertItem({ alert, selected, onSelect }: { alert: DeviceAlert; selected
   )
 }
 
-/** Any MSB, UPS or PDU, for analysing a device that has not raised an alert. */
+/** A dropdown to analyse any MSB, UPS or PDU, including ones without an alert. */
 export function DevicePicker({
   datacenterId,
   selectedId,

@@ -5,8 +5,8 @@ const DEFAULT_RACK_ROWS = 10
 
 export const hasRise = (analysis: RootCauseAnalysis) => analysis.steps.length > 0
 
-/** The racks an analysis picks out: those above their normal range after a rise,
- * or, without one, those above HOT_RACK_PCT of their own rating. */
+/** The racks to highlight. After a rise, racks above their normal range.
+ * Without a rise, racks above 80% of their own rating. */
 export function pickedRacks(analysis: RootCauseAnalysis): RackChange[] {
   if (hasRise(analysis)) {
     return analysis.racks.filter((rack) => rack.abnormal)
@@ -14,8 +14,8 @@ export function pickedRacks(analysis: RootCauseAnalysis): RackChange[] {
   return analysis.racks.filter((rack) => rack.current_pct_of_capacity > HOT_RACK_PCT)
 }
 
-/** The racks the table lists: every rack with `showAll`; otherwise the largest
- * few picked out, or the largest few of all racks when none is. */
+/** The racks to list in the table: all racks if `showAll`, otherwise the ten
+ * largest highlighted racks, or the ten largest racks if none are highlighted. */
 export function shownRacks(analysis: RootCauseAnalysis, showAll: boolean): RackChange[] {
   if (showAll) return analysis.racks
   const picked = pickedRacks(analysis)

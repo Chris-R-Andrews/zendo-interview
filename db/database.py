@@ -33,14 +33,12 @@ PAGE_CACHE_KIB = 64 * 1024  # per connection
 
 
 def configure_sqlite(engine: Engine) -> None:
-    """Connection settings for SQLite, applied to every new connection.
+    """SQLite settings applied to every new connection.
 
-    - WAL: the simulator or ingester writes every minute while the API reads, and
-      in WAL mode neither blocks the other. Stored in the file, so it persists.
-    - synchronous=NORMAL: the usual pairing with WAL. A power cut can lose the last
-      commits but never corrupts the file.
-    - Memory-mapped reads and a larger page cache: the history queries scan
-      hundreds of MB of readings (about 15% faster measured on the alerts query).
+    - WAL mode, so the simulator can write while the API reads.
+    - synchronous=NORMAL, the usual setting with WAL.
+    - Memory-mapped reads and a bigger cache, because the history queries read
+      hundreds of MB.
     """
     if engine.dialect.name != "sqlite":
         return

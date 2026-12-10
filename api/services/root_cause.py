@@ -1,9 +1,13 @@
-"""Root cause analysis of a device's load: pure functions, no database.
+"""Works out why a device's load went up. Takes readings in, returns the
+analysis; no database access.
 
-Only rack PDUs are metered, so a device's load is the sum of the racks beneath
-it, and so is any change in it. The analysis finds when the load rose, measures
-each rack's share of the rise, flags the racks that rose beyond their own normal
-range, and groups them by tenant and by the next device down.
+A device's load is the sum of the racks it feeds, because only racks are
+metered. The steps are:
+1. Find when the device's total load went up.
+2. Compare each rack before and after, and flag racks that are higher than
+   they normally get.
+3. Add the racks up by tenant and by the next device down.
+4. Write a short summary.
 """
 from __future__ import annotations
 
@@ -12,6 +16,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from operator import attrgetter
+from typing import NamedTuple
 
 import numpy as np
 
@@ -26,17 +31,20 @@ SMOOTHING_MINUTES = 10
 MAX_STEPS = 3
 MIN_STEP_FRACTION_OF_CAPACITY = 0.03
 RAMP_START_FRACTION_OF_STEP = 0.05
+JUMP_MINUTES = 3
+JUMP_FRACTION_OF_STEP = 0.5
+JUMP_START_FRACTION_OF_STEP = 0.1
 NORMAL_RANGE_PERCENTILE = 99
 ABNORMAL_MARGIN_FRACTION_OF_RATING = 0.05
 SMALLEST_RISE_GIVEN_SHARES_KW = 0.05
 
 
-# ── Readings ──────────────────────────────────────────────────────────────────
-
 @dataclass(frozen=True)
 class Readings:
-    """Per-minute load of a device's racks: ``loads_kw[row, minute]`` for rack
-    ``rack_pdu_ids[row]`` at ``start + minute``; NaN where a reading is missing."""
+    """The load of each rack, minute by minute.
+
+    ``loads_kw[row, minute]`` is the load of rack ``rack_pdu_ids[row]`` at
+    ``start + minute`` minutes. Missing readings are NaN."""
     start: datetime
     rack_pdu_ids: list[int]
     loads_kw: np.ndarray
@@ -52,9 +60,9 @@ class Readings:
 def to_readings(
     columns: ReadingColumns, rack_pdu_ids: Sequence[int], start: datetime, end: datetime
 ) -> Readings:
-    """Lay out readings as a racks × minutes grid, in kW, covering whole minutes
-    from ``start`` to ``end``. Readings of other devices or outside the window
-    are ignored."""
+    """Put the readings into a grid with one row per rack and one column per
+    minute from ``start`` to ``end``, converted to kW. Readings from other
+    devices, or outside the time window, are left out."""
     start = _whole_minute(start)
     minutes = _minutes_between(start, _whole_minute(end)) + 1
     rack_pdu_ids = list(rack_pdu_ids)
@@ -70,7 +78,7 @@ def to_readings(
 
 
 def _row_of_each_reading(reading_device_ids: np.ndarray, rack_pdu_ids: list[int]) -> np.ndarray:
-    """The grid row of each reading's device, or -1 for a device not in the grid."""
+    """For each reading, the grid row of its rack, or -1 if the rack is not in the grid."""
     row_by_device = {device_id: row for row, device_id in enumerate(rack_pdu_ids)}
     distinct_ids, index_into_distinct = np.unique(reading_device_ids, return_inverse=True)
     row_of_distinct = np.array([row_by_device.get(int(device_id), -1) for device_id in distinct_ids])
@@ -86,7 +94,7 @@ def _minutes_between(start: datetime, end: datetime) -> int:
 
 
 def trim_to_reported(readings: Readings) -> Readings:
-    """Drop trailing minutes nothing has reported yet (the minute in progress)."""
+    """Remove the last minutes that have no readings yet, such as the current minute."""
     reported_minutes = np.flatnonzero(~np.all(np.isnan(readings.loads_kw), axis=0))
     if reported_minutes.size == 0:
         return readings
@@ -94,47 +102,60 @@ def trim_to_reported(readings: Readings) -> Readings:
     return Readings(readings.start, readings.rack_pdu_ids, readings.loads_kw[:, : last_reported + 1])
 
 
-# ── When did the load rise? ───────────────────────────────────────────────────
-
 def find_steps(total_kw: np.ndarray, min_step_kw: float, *, lookback: int | None = None) -> list[int]:
-    """The minutes where sustained rises began, oldest first. The most
-    significant rise is found first, then the stretches before and after it are
-    searched the same way (binary segmentation)."""
+    """The minutes where the load went up and stayed up, oldest first.
+
+    Finds the biggest rise first, then looks for more rises before and after
+    it, up to MAX_STEPS. Only the last ``lookback`` minutes are searched."""
     search_from = 0 if lookback is None else max(0, len(total_kw) - lookback)
-    onsets: list[int] = []
+    rises: list[_Rise] = []
     stretches_to_search = [(search_from, len(total_kw))]
-    while stretches_to_search and len(onsets) < MAX_STEPS:
+    while stretches_to_search and len(rises) < MAX_STEPS:
         start, end = stretches_to_search.pop()
-        onset = _latest_rise(total_kw[start:end], min_step_kw)
-        if onset is None:
+        rise = _latest_rise(total_kw[start:end], min_step_kw)
+        if rise is None:
             continue
-        onset += start
-        onsets.append(onset)
+        onset = rise.onset + start
+        rises.append(_Rise(onset, rise.is_jump))
         stretches_to_search.append((onset, end))
-        stretches_to_search.append((start, onset))  # popped first: earlier rises before later ones
-    return _merge_continuing_ramps(total_kw, sorted(onsets), min_step_kw)
+        stretches_to_search.append((start, onset))
+    rises.sort(key=attrgetter("onset"))
+    return _merge_continuing_ramps(total_kw, rises, min_step_kw)
 
 
-def _latest_rise(load_kw: np.ndarray, min_step_kw: float) -> int | None:
-    """Where the most significant rise still in effect at the end of
-    ``load_kw`` began, or None if no rise reaches ``min_step_kw``."""
+class _Rise(NamedTuple):
+    onset: int
+    is_jump: bool
+
+
+def _latest_rise(load_kw: np.ndarray, min_step_kw: float) -> _Rise | None:
+    """The start of the biggest rise in ``load_kw`` that has not gone back
+    down by the end. None if there is no rise of at least ``min_step_kw``."""
     if len(load_kw) < BASELINE_PERIOD_MINUTES + MINUTES_NEEDED_AFTER_A_RISE:
         return None
     split = _best_split(load_kw)
     if split is None:
         return None
     level_now = float(load_kw[max(split, len(load_kw) - CURRENT_PERIOD_MINUTES):].mean())
-    onset = _start_of_rise(load_kw, split, level_now)
-    rise = level_now - _level_before(load_kw, onset)
-    return onset if rise >= min_step_kw else None
+    if _is_jump(load_kw, split, level_now):
+        onset = _start_of_jump(load_kw, split, level_now)
+        if level_now - _level_before(load_kw, onset) >= min_step_kw:
+            return _Rise(onset, is_jump=True)
+    # A small jump can sit on top of a slower climb, so measure it as a ramp too.
+    onset = _start_of_ramp(load_kw, split, level_now)
+    if level_now - _level_before(load_kw, onset) >= min_step_kw:
+        return _Rise(onset, is_jump=False)
+    return None
 
 
 def _best_split(load_kw: np.ndarray) -> int | None:
-    """The minute that best separates a lower level before it from a higher one
-    after it (a CUSUM-style change point), or None if load never rises.
+    """The minute where the load is most clearly higher after than before.
+    None if the load never goes up.
 
-    Every candidate leaves a full baseline period before it, and as little as
-    MINUTES_NEEDED_AFTER_A_RISE after it, so a rise minutes old is found."""
+    Each candidate minute is scored by how much higher the average after it is
+    than the average before it. Minutes near the ends are weighted down,
+    because an average over a few minutes is easily skewed by noise. Only two
+    minutes are needed after a candidate, so a rise is found almost at once."""
     minutes = len(load_kw)
     running_total = np.concatenate(([0.0], np.cumsum(load_kw)))
     candidates = np.arange(BASELINE_PERIOD_MINUTES, minutes - MINUTES_NEEDED_AFTER_A_RISE + 1)
@@ -147,19 +168,43 @@ def _best_split(load_kw: np.ndarray) -> int | None:
     return int(candidates[np.argmax(score)])
 
 
-def _start_of_rise(load_kw: np.ndarray, split: int, level_now: float) -> int:
-    """Where the rise around ``split`` began. A ramp's best split falls midway
-    along it, so walk back to where the smoothed load left its baseline."""
+def _is_jump(load_kw: np.ndarray, split: int, level_now: float) -> bool:
+    """True if at least half of the rise happened within a few minutes of
+    ``split``, rather than gradually."""
+    level_before_split = float(load_kw[max(0, split - BASELINE_PERIOD_MINUTES):split].mean())
+    just_before = float(load_kw[max(0, split - JUMP_MINUTES):split].mean())
+    just_after = float(load_kw[split:split + JUMP_MINUTES].mean())
+    return just_after - just_before >= JUMP_FRACTION_OF_STEP * (level_now - level_before_split)
+
+
+def _start_of_jump(load_kw: np.ndarray, split: int, level_now: float) -> int:
+    """The minute a sudden jump started: the first minute clearly above the
+    load just before it. Searches only a few minutes either side of ``split``."""
+    settled_before = _level_before(load_kw, max(0, split - JUMP_MINUTES))
+    threshold = settled_before + JUMP_START_FRACTION_OF_STEP * (level_now - settled_before)
+    onset = split
+    earliest = split - JUMP_MINUTES
+    latest = min(split + JUMP_MINUTES, len(load_kw) - 1)
+    while onset > earliest and load_kw[onset - 1] > threshold:
+        onset -= 1
+    while onset < latest and load_kw[onset] <= threshold:
+        onset += 1
+    return onset
+
+
+def _start_of_ramp(load_kw: np.ndarray, split: int, level_now: float) -> int:
+    """The minute a gradual rise started. ``split`` usually lands partway up
+    the ramp, so step back until the load is back at its earlier level."""
     smoothed = _rolling_mean(load_kw, SMOOTHING_MINUTES)
     onset = split
-    # Twice: the first baseline still holds part of the ramp. One pass splits a
-    # 60-minute ramp in two; walking back until the onset settles overshoots.
+    # Walk back twice: the first time, the hour before still includes part of
+    # the ramp. More than twice overshoots.
     for _ in range(2):
         threshold = _ramp_start_threshold(load_kw, onset, level_now)
         while onset > BASELINE_PERIOD_MINUTES and smoothed[onset - 1] > threshold:
             onset -= 1
-    # A centred mean starts rising half a window before a sharp step; without
-    # this, every sharp step is placed about 5 minutes early.
+    # The smoothed load starts rising a few minutes before the real load does,
+    # so step forward to the first minute the real load is above the threshold.
     while onset < split and load_kw[onset] <= threshold:
         onset += 1
     return onset
@@ -170,19 +215,23 @@ def _ramp_start_threshold(load_kw: np.ndarray, onset: int, level_now: float) -> 
     return baseline + RAMP_START_FRACTION_OF_STEP * (level_now - baseline)
 
 
-def _merge_continuing_ramps(total_kw: np.ndarray, onsets: list[int], min_step_kw: float) -> list[int]:
-    """Join consecutive steps that are one long ramp. Each step needs a settled
-    hour before it, so a ramp longer than that is otherwise found as several."""
-    merged = onsets[:1]
-    for onset in onsets[1:]:
-        if not _still_rising_between(total_kw, merged[-1], onset, min_step_kw):
-            merged.append(onset)
+def _merge_continuing_ramps(total_kw: np.ndarray, rises: list[_Rise], min_step_kw: float) -> list[int]:
+    """Turn steps that are really one long, slow rise into a single step.
+
+    A slow rise lasting more than an hour can be found as several steps. A
+    later step is joined to the one before it if the load kept rising between
+    them. A sudden jump is always kept as its own step."""
+    merged = [rise.onset for rise in rises[:1]]
+    for rise in rises[1:]:
+        continues_ramp = not rise.is_jump and _still_rising_between(total_kw, merged[-1], rise.onset, min_step_kw)
+        if not continues_ramp:
+            merged.append(rise.onset)
     return merged
 
 
 def _still_rising_between(total_kw: np.ndarray, earlier: int, later: int, min_step_kw: float) -> bool:
-    """Whether load climbs on through the second half of the gap between two
-    steps, by at least half a minimum step: no plateau, so one ramp."""
+    """True if the load kept rising, by at least half a minimum step, between
+    halfway from ``earlier`` to ``later`` and ``later``."""
     midpoint = (earlier + later) // 2
     half_window = SMOOTHING_MINUTES // 2
     level_at_midpoint = float(total_kw[max(0, midpoint - half_window):midpoint + half_window].mean())
@@ -190,26 +239,24 @@ def _still_rising_between(total_kw: np.ndarray, earlier: int, later: int, min_st
 
 
 def _level_before(total_kw: np.ndarray, onset: int) -> float:
-    """The settled level a step rose from. Not the whole baseline hour's mean: at
-    the end of a ramp that hour is still climbing."""
+    """The average load over the few minutes before ``onset``."""
     return float(total_kw[max(0, onset - CURRENT_PERIOD_MINUTES):onset].mean())
 
 
 def _level_reached(total_kw: np.ndarray, onset: int, next_onset: int | None) -> float:
-    """The level a step reached: just before the next step, or now."""
+    """The average load over the last few minutes before the next step, or
+    before now if this is the latest step."""
     end = next_onset if next_onset is not None else len(total_kw)
     return float(total_kw[max(onset, end - CURRENT_PERIOD_MINUTES):end].mean())
 
 
 def _rolling_mean(values: np.ndarray, width: int) -> np.ndarray:
-    """Centred rolling mean, the same length as ``values`` (narrower at the ends)."""
+    """Each value replaced by the average of the ``width`` values around it."""
     window = np.ones(width)
     sums = np.convolve(values, window, mode="same")
     counts = np.convolve(np.ones_like(values), window, mode="same")
     return sums / counts
 
-
-# ── Which racks, tenants and downstream devices? ──────────────────────────────
 
 @dataclass(frozen=True)
 class Device:
@@ -221,8 +268,8 @@ class Device:
 
 @dataclass(frozen=True)
 class _Periods:
-    """Minute indices: the baseline is [baseline_start, baseline_end), the
-    current period is [current_start, end of readings)."""
+    """The minutes compared. The baseline runs from ``baseline_start`` up to
+    ``baseline_end``; the current period from ``current_start`` to the end."""
     baseline_start: int
     baseline_end: int
     current_start: int
@@ -237,14 +284,14 @@ def analyse(
     downstream_kind: str | None,
     downstream_of: Callable[[RackContext], str | None],
 ) -> RootCauseAnalysis:
-    """Explain ``device``'s load at the end of ``readings``.
+    """Explain the device's load at the end of ``readings``.
 
-    ``readings`` should reach well before ``lookback_minutes`` (24 hours is
-    ideal): that history sets each rack's normal range. Rises are searched for
-    in the last ``lookback_minutes`` only. ``downstream_of`` names a rack's
-    downstream group: its UPS, PDU or row."""
+    ``readings`` should cover more time than ``lookback_minutes``, ideally 24
+    hours, because that history is used to learn each rack's normal range.
+    Rises are only looked for in the last ``lookback_minutes``.
+    ``downstream_of`` gives the group a rack belongs to: its UPS, PDU or row."""
     readings = trim_to_reported(readings)
-    loads_kw = np.nan_to_num(readings.loads_kw)  # a missing reading counts as no load
+    loads_kw = np.nan_to_num(readings.loads_kw)
     total_kw = loads_kw.sum(axis=0)
     min_step_kw = MIN_STEP_FRACTION_OF_CAPACITY * device.capacity_kw
     onsets = find_steps(total_kw, min_step_kw, lookback=lookback_minutes)
@@ -256,8 +303,7 @@ def analyse(
     total_change_kw = float((current_kw - baseline_kw).sum())
 
     racks = _rack_changes(readings, contexts, baseline_kw, current_kw, normal_max_kw, total_change_kw)
-    # With a rise, what changed most comes first; without one, what holds the
-    # most load: a device can be full without anything having changed.
+    # Without a rise, the device can still be full, so show the biggest loads first.
     sort_by = "change_kw" if onsets else "current_kw"
     racks.sort(key=attrgetter(sort_by), reverse=True)
 
@@ -304,9 +350,11 @@ def analyse(
 
 
 def _choose_periods(minutes: int, onsets: list[int], lookback_minutes: int) -> _Periods:
-    """The baseline is the hour before the first step; the current period is the
-    last few minutes, or since the latest step if that is more recent. Without a
-    step, the whole lookback before the current period is the baseline."""
+    """Choose the minutes to compare.
+
+    With a rise: the baseline is the hour before the first step, and the
+    current period is the last few minutes (or since the latest step, if that
+    is shorter). Without a rise: the baseline is the rest of the lookback."""
     current_start = max(0, minutes - CURRENT_PERIOD_MINUTES)
     if onsets:
         current_start = max(current_start, onsets[-1])
@@ -320,8 +368,8 @@ def _choose_periods(minutes: int, onsets: list[int], lookback_minutes: int) -> _
 
 
 def _normal_max_per_rack(history_kw: np.ndarray) -> np.ndarray:
-    """The top of each rack's normal range: a high percentile of its rolling
-    means before the change. NaN when there is too little history."""
+    """The highest load each rack normally reaches (its 99th percentile, after
+    smoothing). NaN when there is too little history."""
     if history_kw.shape[1] < SMOOTHING_MINUTES:
         return np.full(len(history_kw), np.nan)
     rolling_means = np.apply_along_axis(_rolling_mean, 1, history_kw, SMOOTHING_MINUTES)
@@ -340,7 +388,7 @@ def _rack_changes(
     for row, rack_pdu_id in enumerate(readings.rack_pdu_ids):
         context = contexts.get(rack_pdu_id)
         if context is None:
-            continue  # an empty space: nothing installed to meter
+            continue
         racks.append(
             _rack_change(
                 context,
@@ -383,7 +431,8 @@ def _rack_change(
 
 
 def _is_abnormal(current_kw: float, change_kw: float, normal_max_kw: float | None, capacity_kw: float) -> bool:
-    """Above the top of its normal range, and risen, each by a margin of its rating."""
+    """True if the rack is now above its normal range and has gone up, both by
+    more than 5% of its rating."""
     if normal_max_kw is None:
         return False
     margin_kw = ABNORMAL_MARGIN_FRACTION_OF_RATING * capacity_kw
@@ -435,7 +484,7 @@ def _load_steps(total_kw: np.ndarray, onsets: list[int], readings: Readings) -> 
 
 
 def _share_of_rise(part_kw: float, rise_kw: float) -> float | None:
-    """``part_kw`` as a percentage of ``rise_kw``; None when there was no rise."""
+    """``part_kw`` as a percentage of ``rise_kw``. None when there was no rise."""
     if rise_kw < SMALLEST_RISE_GIVEN_SHARES_KW:
         return None
     return round(part_kw / rise_kw * 100.0, 1)
@@ -445,8 +494,6 @@ def _percent_of(load_kw: float, capacity_kw: float) -> float:
     return round(load_kw / capacity_kw * 100.0, 1) if capacity_kw else 0.0
 
 
-# ── The summary statement ─────────────────────────────────────────────────────
-
 DOMINANT_TENANT_SHARE = 0.8
 MAX_NAMED = 2
 NOTABLE_OTHER_CHANGE_KW = 1.0
@@ -454,7 +501,7 @@ HOT_RACK_PCT = 80.0
 
 
 def summarise(a: RootCauseAnalysis) -> str:
-    """Two or three sentences in operational language."""
+    """A short plain-text summary of the analysis."""
     if a.steps:
         return " ".join(_rise_sentences(a))
     return " ".join(_no_rise_sentences(a))
@@ -503,7 +550,7 @@ def _abnormal_racks_sentence(a: RootCauseAnalysis, abnormal: list[RackChange]) -
 
 
 def _no_rise_sentences(a: RootCauseAnalysis) -> list[str]:
-    """A device can be full without having risen: then say what makes up its load."""
+    """When nothing went up, say what the current load is made of."""
     sentences = [
         f"No significant load increase in the last {a.lookback_hours:g} h.",
         f"Load at {a.analysed_at:%H:%M} UTC: {_kw(a.current_kw)} ({a.current_pct:.0f}% of capacity).",
@@ -532,7 +579,7 @@ def _hot_racks_sentence(hot_racks: list[RackChange]) -> str:
 
 
 def _dominant_tenant(racks: list[RackChange]) -> str | None:
-    """The tenant holding at least DOMINANT_TENANT_SHARE of the racks' change."""
+    """The tenant responsible for at least 80% of the racks' change, if any."""
     change_by_tenant: dict[str, float] = defaultdict(float)
     for rack in racks:
         change_by_tenant[rack.client_name or "Unassigned"] += rack.change_kw
@@ -544,7 +591,8 @@ def _dominant_tenant(racks: list[RackChange]) -> str | None:
 
 
 def _rows_if_few(racks: list[RackChange]) -> str | None:
-    """'Hall B row AU' or 'Hall B rows AU and AV'; None across halls or many rows."""
+    """The rows the racks are in, such as "Hall B rows AU and AV". None if the
+    racks are in more than one hall or more than two rows."""
     rows_by_suite: dict[str, set[str]] = defaultdict(set)
     for rack in racks:
         rows_by_suite[rack.suite_name].add(rack.row)

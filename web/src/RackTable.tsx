@@ -3,8 +3,8 @@ import type { RackChange, RootCauseAnalysis } from './api'
 import { HOT_RACK_PCT, hasRise, pickedRacks, shownRacks } from './analysisRacks'
 import { fmtDeltaKw, fmtKw, fmtShareOfRise } from './format'
 
-/** How the table and the floor map share a rack: the one under the pointer, and
- * the one selected. */
+/** The rack highlighted in both the table and the map: the one under the mouse,
+ * or else the one clicked. */
 export interface RackFocus {
   focusedRackId: number | null
   pinnedRackId: number | null
@@ -98,7 +98,7 @@ function tableCaption(analysis: RootCauseAnalysis, shownCount: number, showAll: 
   return `Largest ${shownCount} loads of ${total} racks`
 }
 
-/** The suite every rack is in, when there is just one (a PDU or UPS feeds one hall). */
+/** The hall name if all racks are in the same hall, otherwise null. */
 function onlySuite(racks: RackChange[]): string | null {
   const suites = new Set(racks.map((rack) => rack.suite_name))
   return suites.size === 1 ? [...suites][0] : null

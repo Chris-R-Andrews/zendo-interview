@@ -28,13 +28,12 @@ interface Point {
 
 interface Props {
   analysis: RootCauseAnalysis
-  /** Re-run the analysis at a clicked time. */
+  /** Called with the time clicked on the chart. */
   onSelectTime: (time: Date) => void
 }
 
-/** The device's load over the analysis window, with the analysis drawn on it: the
- * baseline and current periods shaded, each load step marked, and the analysis
- * time. Clicking the chart analyses that moment instead. */
+/** A chart of the device's load. Shades the baseline and current periods, marks
+ * when each rise started, and marks the analysis time. Click to analyse another time. */
 export function AnalysisChart({ analysis, onSelectTime }: Props) {
   const series = useFetch(
     `rca-series:${analysis.device_id}`,
@@ -149,8 +148,8 @@ export function AnalysisChart({ analysis, onSelectTime }: Props) {
 
 const toMs = (timestamp: string) => parseUtc(timestamp).getTime()
 
-/** The lookback before the analysis time, and for a past time a little of what
- * followed, so the incident fills the chart. */
+/** The time range to chart: the lookback before the analysis time, plus a little
+ * after it when analysing a past time. */
 function chartWindow(analysis: RootCauseAnalysis) {
   const analysedAt = toMs(analysis.analysed_at)
   const lookbackMs = analysis.lookback_hours * HOUR_MS

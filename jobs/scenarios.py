@@ -1,16 +1,15 @@
-"""Load the running simulator with a set of capacity incidents to investigate.
+"""Add a set of load incidents to the running simulator, to investigate in the app.
 
     python -m jobs.scenarios           # add every scenario
     python -m jobs.scenarios --list    # describe them without adding anything
 
-Each scenario is one or more spikes, sized from the target device's live load
-when the script runs, so the device lands near the intended utilization
-whatever the time of day. Spikes that start in the past rewrite the simulator's
-history, so each incident has a visible onset in the load charts.
+Each spike is sized from the device's current load, so the device ends up near
+the intended percentage at any time of day. Spikes that start in the past
+change the simulator's history, so the charts show when each one began.
 
-Spikes live in the simulator's memory: rerun this after restarting it.
-Needs the simulator running (``make simulate``); set SIMULATOR_URL if it isn't
-on http://localhost:8020.
+The simulator keeps spikes in memory, so run this again after restarting it.
+It needs the simulator running (``make simulate``). Set SIMULATOR_URL if the
+simulator is not on http://localhost:8020.
 """
 from __future__ import annotations
 
@@ -94,8 +93,7 @@ def post_spike(body: dict) -> dict:
 
 
 def add_spike(spec: SpikeSpec) -> str:
-    """Add the spike to the simulator, sized from the target's live load, and
-    describe what was added."""
+    """Add a spike to the simulator and return a description of it."""
     target = find(spec.target)
     load_kw, _ = live_kw(target)
     if load_kw is None or target.capacity_kw is None:

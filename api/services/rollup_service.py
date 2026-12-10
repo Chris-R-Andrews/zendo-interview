@@ -95,7 +95,7 @@ class RollupService:
         return kw
 
     def live_utilization(self, datacenter_id: int, *, now: datetime | None = None) -> list[DeviceLoadNow]:
-        """Every reporting device's load now and its share of its capacity."""
+        """The current load of every device, and its percentage of capacity."""
         capacity_kw = {d.id: d.capacity_limit_kw for d in self.repo.devices_for_datacenter(datacenter_id)}
         loads = []
         for device_id, load_kw in self.live_loads(datacenter_id, now=now).items():
@@ -156,9 +156,9 @@ class RollupService:
         return series
 
     def minute_loads(self, datacenter_id: int, start: datetime, end: datetime) -> MinuteLoads | None:
-        """Every upstream device's per-minute load over a window, in kW: one
-        grouped query for the devices feeding rack PDUs directly, and everything
-        above them summed from its children. None when nothing reported."""
+        """The load in kW of every PDU, UPS and MSB for each minute between
+        ``start`` and ``end``. PDUs are read from the database; each UPS and the
+        MSB is the sum of the devices it feeds. None if there are no readings."""
         rows = self.repo.load_by_minute_per_feeder(datacenter_id, start, end)
         if not rows:
             return None
@@ -171,7 +171,7 @@ class RollupService:
         return MinuteLoads(feeder_loads.start, kw_by_device)
 
     def tree(self, datacenter_id: int) -> PowerTree:
-        """The datacenter's power tree: who feeds whom, and which devices are rack PDUs."""
+        """Which device feeds which, and which devices are rack PDUs."""
         return self._tree(datacenter_id, self.repo.devices_for_datacenter(datacenter_id))
 
     def _tree(self, datacenter_id: int, devices: list[PowerDevice]) -> PowerTree:
@@ -183,14 +183,15 @@ class RollupService:
 
 @dataclass(frozen=True)
 class MinuteLoads:
-    """Per-minute kW by device: ``kw[device_id][i]`` is the minute ``start + i``."""
+    """Load per minute for each device: ``kw[device_id][i]`` is the load in kW
+    at ``start`` plus ``i`` minutes."""
     start: datetime
     kw: dict[int, np.ndarray]
 
 
 @dataclass(frozen=True)
 class PowerTree:
-    """Who feeds whom in a datacenter, and which devices are the metered rack PDUs."""
+    """Which device feeds which in a datacenter, and which devices are rack PDUs."""
     children: dict[int, list[int]]
     rack_pdu_ids: set[int]
 
@@ -214,8 +215,8 @@ class PowerTree:
 
 
 def _feeder_minute_loads(rows: list[tuple[int, datetime, float]]) -> MinuteLoads:
-    """(feeder_id, timestamp, watts) rows as a kW array per feeder, one entry per
-    minute from the first timestamp to the last; zero where none reported."""
+    """Turn (pdu_id, timestamp, watts) rows into one kW array per PDU, with an
+    entry for every minute. Minutes with no reading are zero."""
     first = min(timestamp for _, timestamp, _ in rows)
     last = max(timestamp for _, timestamp, _ in rows)
     minutes = _minutes_between(first, last) + 1
@@ -230,8 +231,9 @@ def _feeder_minute_loads(rows: list[tuple[int, datetime, float]]) -> MinuteLoads
 def _roll_up_minutes(
     device_id: int, tree: PowerTree, feeder_loads: MinuteLoads, kw_by_device: dict[int, np.ndarray]
 ) -> np.ndarray:
-    """A device's per-minute kW: its own racks' total (if it feeds racks) plus
-    every device beneath it. Each device is summed once, into ``kw_by_device``."""
+    """Work out a device's load per minute by adding up the devices it feeds,
+    and store it in ``kw_by_device``. Works down the tree first, so each device
+    below is added up once."""
     if device_id in kw_by_device:
         return kw_by_device[device_id]
     minutes = len(next(iter(feeder_loads.kw.values())))

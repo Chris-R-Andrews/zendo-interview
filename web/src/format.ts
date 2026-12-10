@@ -2,17 +2,17 @@ const kw = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumF
 
 export const fmtKw = (value: number | null) => (value === null ? '—' : `${kw.format(value)} kW`)
 export const fmtPct = (pct: number | null) => (pct === null ? '—' : `${pct.toFixed(0)}%`)
-/** A change in kW, always signed: +12.3 kW, −4.0 kW. */
+/** A change in kW with its sign, e.g. +12.3 kW or −4.0 kW. */
 export const fmtDeltaKw = (value: number) => `${value < 0 ? '−' : '+'}${kw.format(Math.abs(value))} kW`
 
-/** The API's timestamps are naive UTC. */
+/** API timestamps are UTC but have no time zone, so add one before parsing. */
 export const parseUtc = (timestamp: string) => new Date(`${timestamp}Z`)
 
 const utcTime = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZone: 'UTC', hourCycle: 'h23' })
-/** A time of day in UTC, as root cause analysis reports times: 14:32. */
+/** A date's UTC time of day, e.g. 14:32. */
 export const fmtUtcTime = (date: Date | number) => utcTime.format(date)
 
-/** An API timestamp (naive UTC) as a time of day: 14:32. */
+/** An API timestamp's time of day, e.g. 14:32. */
 export const fmtUtcTimestamp = (timestamp: string) => fmtUtcTime(parseUtc(timestamp))
 
 export function fmtDuration(minutes: number) {
@@ -21,7 +21,7 @@ export function fmtDuration(minutes: number) {
   return `${hours} h ${minutes % 60} min`
 }
 
-/** A share of a rise, shown only for something that rose. */
+/** A percentage of the rise, or a dash if this item did not go up. */
 export function fmtShareOfRise(sharePct: number | null, changeKw: number) {
   if (sharePct === null || changeKw <= 0) return ''
   return `${sharePct.toFixed(0)}%`

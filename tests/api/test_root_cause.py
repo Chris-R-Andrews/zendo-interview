@@ -28,8 +28,6 @@ def flat(minutes: int = DAY, level: float = 100.0, noise: float = 0.5, seed: int
     return level + np.random.default_rng(seed).normal(0, noise, minutes)
 
 
-# ── find_steps ────────────────────────────────────────────────────────────────
-
 def test_a_flat_load_has_no_steps():
     assert find_steps(flat(), min_step_kw=5) == []
 
@@ -91,13 +89,20 @@ def test_a_rise_after_a_plateau_is_a_separate_step():
     assert find_steps(x, min_step_kw=5) == [pytest.approx(1150, abs=3), 1330]
 
 
+def test_a_jump_during_a_slow_climb_is_its_own_step_at_its_onset():
+    x = flat()
+    x[1000:1400] += np.linspace(0, 10, 400)  # the daily cycle's morning climb
+    x[1400:] += 10
+    x[1380:] += 40
+    *_, onset = find_steps(x, min_step_kw=5)
+    assert onset == 1380
+
+
 def test_steps_are_only_searched_for_within_the_lookback():
     x = flat()
     x[600:] += 20
     assert find_steps(x, min_step_kw=5, lookback=LOOKBACK) == []
 
-
-# ── to_readings ───────────────────────────────────────────────────────────────
 
 def test_readings_are_laid_out_as_racks_by_minutes_in_kw():
     rows = ReadingColumns.from_rows([
@@ -118,8 +123,6 @@ def test_trailing_minutes_nothing_reported_in_are_dropped():
     grid = np.array([[1.0, 2.0, np.nan], [1.0, np.nan, np.nan]])
     assert trim_to_reported(Readings(START, [1, 2], grid)).minutes == 2
 
-
-# ── analyse ───────────────────────────────────────────────────────────────────
 
 def context(rack_pdu_id: int, client: str, row: str, capacity: float = 17.7) -> RackContext:
     return RackContext(

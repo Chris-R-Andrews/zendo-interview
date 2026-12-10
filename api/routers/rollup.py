@@ -26,8 +26,8 @@ def datacenter_utilization(
 
 @router.get("/datacenters/{datacenter_id}/live-loads", response_model=list[DeviceLoadNow])
 def live_loads(datacenter_id: int, db: DbSession) -> list[DeviceLoadNow]:
-    """Every device's load now, rack PDUs included, as a share of its capacity:
-    for marking racks and cabinets near or over their limit on the floor plan."""
+    """Every device's current load and its percentage of capacity. Used to
+    colour racks and cabinets on the floor plan."""
     return RollupService(db).live_utilization(datacenter_id)
 
 

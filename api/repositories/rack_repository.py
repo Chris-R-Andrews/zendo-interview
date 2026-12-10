@@ -11,8 +11,7 @@ from db.models import Client, PowerConnection, PowerDevice, Rack, Space, Suite
 
 @dataclass(frozen=True)
 class RackContext:
-    """Where a metered rack sits, who rents it and what feeds it: everything needed
-    to group a rack's load by tenant, row or upstream device."""
+    """Where a rack is, which tenant rents it and which devices feed it."""
     rack_pdu_id: int
     rack_id: int
     rack_name: str | None
@@ -43,8 +42,8 @@ class RackRepository:
         return self._query().filter(Rack.client_id == client_id).order_by(Rack.id).all()
 
     def contexts(self, rack_pdu_ids: set[int]) -> dict[int, RackContext]:
-        """The rack occupying each of ``rack_pdu_ids``' spaces, keyed by rack PDU id,
-        in one query. Rack PDUs of empty spaces are left out."""
+        """The rack connected to each rack PDU, keyed by rack PDU id. Rack PDUs
+        in empty spaces are left out."""
         if not rack_pdu_ids:
             return {}
         rack_pdu, feeder = aliased(PowerDevice), aliased(PowerDevice)

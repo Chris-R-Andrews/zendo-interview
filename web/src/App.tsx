@@ -22,8 +22,8 @@ interface Route {
   params: URLSearchParams
 }
 
-/** The screen and its parameters from the URL hash (#/floor, #/power,
- * #/analysis?device=…), so they survive a reload and can be shared. */
+/** The current screen and its settings, read from the URL, e.g.
+ * #/analysis?device=…. Keeping them in the URL means links can be shared. */
 function useRoute(): Route {
   const read = (): Route => {
     const [path, query = ''] = window.location.hash.replace(/^#\/?/, '').split('?')
@@ -60,9 +60,8 @@ export default function App() {
   )
 }
 
-/** #/floor, or #/floor?analysis=<device>[&at=…&lookback=…] to draw a root cause
- * analysis on the plan: the analysed device's busways lit, its racks above their
- * normal range picked out, and the view zoomed to them. */
+/** The floor plan. With ?analysis=<device id> in the URL, it also highlights
+ * that device's root cause analysis and zooms to the flagged racks. */
 function FloorScreen({ params }: { params: URLSearchParams }) {
   const floor = useFetch(`floor:${DATACENTER_ID}`, () => api.floor(DATACENTER_ID))
   const { analysedDeviceId, at, lookback } = readFloorAnalysis(params)
@@ -89,7 +88,7 @@ function FloorScreen({ params }: { params: URLSearchParams }) {
         {result && highlight && <AnalysisBanner analysis={result} highlight={highlight} at={at} lookback={lookback} />}
         {floor.status === 'loading' && <p className="muted">Loading…</p>}
         {floor.status === 'error' && <p className="error">{floor.error.message}</p>}
-        {/* With an analysis, wait for it, so the plan opens zoomed to its racks. */}
+        {/* Wait for the analysis so the plan can open zoomed to its racks. */}
         {floor.status === 'ok' && (analysedDeviceId === null || analysis.status !== 'loading') && (
           <FloorPlan floor={floor.data} selection={selection} onSelect={setSelection} highlight={highlight} loads={loads} />
         )}

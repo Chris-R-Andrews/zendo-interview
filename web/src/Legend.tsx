@@ -1,4 +1,4 @@
-/** The floor plan's key. Load warnings are listed only while they are drawn. */
+/** The floor plan's key. `warnings` adds the 80% and over-capacity colours. */
 export function Legend({ warnings = true }: { warnings?: boolean }) {
   return (
     <div className="legend">

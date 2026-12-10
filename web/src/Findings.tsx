@@ -9,8 +9,8 @@ interface Fact {
   alert?: boolean
 }
 
-/** The answer as four labelled facts: when, how much, which racks, whose and
- * where. Without a rise: what the load is made of. */
+/** The key results in four boxes. After a rise: when, how much, which racks and
+ * whose. Without a rise: what the current load is made of. */
 export function Findings({ analysis, live }: { analysis: RootCauseAnalysis; live: boolean }) {
   const facts = hasRise(analysis) ? riseFacts(analysis) : loadFacts(analysis, live)
   return (

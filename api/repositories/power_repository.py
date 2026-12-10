@@ -18,9 +18,9 @@ from db.models import PowerConnection, PowerDevice, PowerReading, PowerSample
 
 @dataclass(frozen=True)
 class ReadingColumns:
-    """Per-minute readings as parallel arrays, one entry per reading. A day of a
-    whole site is 1.44 M readings: as arrays they lay out into a grid in
-    milliseconds, where a Python tuple per reading took seconds."""
+    """Per-minute readings stored as three arrays of the same length: entry
+    ``i`` of each array belongs to reading ``i``. Arrays are used because a day
+    of the whole site is 1.44 million readings, which is slow as Python objects."""
     device_ids: np.ndarray  # int64
     timestamps: np.ndarray  # datetime64[us], naive UTC
     watts: np.ndarray  # float64
@@ -30,7 +30,7 @@ class ReadingColumns:
 
     @classmethod
     def from_rows(cls, rows: Iterable[tuple[int, datetime, float]]) -> ReadingColumns:
-        """From (device_id, timestamp, watts) tuples."""
+        """Build from a list of (device_id, timestamp, watts) tuples."""
         device_ids, timestamps, watts = [], [], []
         for device_id, timestamp, reading_watts in rows:
             device_ids.append(device_id)
@@ -128,18 +128,16 @@ class PowerRepository:
         return [(timestamp, watts) for timestamp, watts in rows]
 
     def readings_by_device(self, device_ids: set[int], start: datetime, end: datetime) -> ReadingColumns:
-        """Every per-minute reading of ``device_ids`` in [start, end], in no
-        particular order. Unlike ``load_by_minute`` it keeps devices apart, so a
-        change can be traced to individual racks.
+        """Every per-minute reading of the given devices between ``start`` and
+        ``end``, kept separate per device, in no particular order.
 
-        Read through the driver's cursor rather than SQLAlchemy: for the MSB that's
-        1.44 M rows, and building a SQLAlchemy row and parsing a timestamp string
-        into a ``datetime`` for each took 1.6 s of a 2.7 s analysis. numpy parses
-        the timestamps (stored as ISO text in SQLite) in one pass instead."""
+        Uses a raw database cursor instead of SQLAlchemy objects, because the
+        MSB can have 1.44 million readings and creating an object for each one
+        made the analysis about twice as slow."""
         if not device_ids:
             return ReadingColumns.from_rows([])
-        # As in ``load_by_minute``: the device index for a handful of devices; for
-        # many, "device_id + 0" stops SQLite using it, so it scans by timestamp.
+        # For many devices, "device_id + 0" stops SQLite using the device index,
+        # because scanning by timestamp is faster then.
         uses_device_index = len(device_ids) <= self.PER_DEVICE_LOOKUP_MAX
         device_column = "device_id" if uses_device_index else "device_id + 0"
         placeholders = ", ".join("?" * len(device_ids))
@@ -163,8 +161,7 @@ class PowerRepository:
         )
 
     def _as_stored_timestamp(self, moment: datetime) -> str:
-        """``moment`` in the text form SQLite stores timestamps in, so a raw query
-        compares like with like."""
+        """The timestamp as text, in the same format SQLite stores it."""
         dialect = self.session.get_bind().dialect
         timestamp_type = PowerReading.timestamp.type.dialect_impl(dialect)
         return timestamp_type.bind_processor(dialect)(moment)
@@ -172,9 +169,8 @@ class PowerRepository:
     def load_by_minute_per_feeder(
         self, datacenter_id: int, start: datetime, end: datetime
     ) -> list[tuple[int, datetime, float]]:
-        """Total watts per minute for every device that feeds rack PDUs directly
-        (the PDUs), in one grouped query: (feeder_id, timestamp, watts). Devices
-        above them are sums of these."""
+        """For each PDU (each device that directly feeds rack PDUs), its total
+        watts per minute, as (pdu_id, timestamp, watts) rows."""
         rack_pdu_ids = select(PowerDevice.id).where(
             PowerDevice.datacenter_id == datacenter_id, PowerDevice.device_type == "rack_pdu"
         )

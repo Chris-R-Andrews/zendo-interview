@@ -133,7 +133,7 @@ both work):
   same component draws the compact map on the analysis screen.
 - The details panel's link into the analysis.
 
-**Tests:** the suite went from 71 to 121 tests, all passing:
+**Tests:** the suite went from 71 to 122 tests, all passing:
 - unit tests of the analysis on synthetic data
 - one test using the simulator's own load model with a single-tenant spike
 - API tests against a seeded database
@@ -186,10 +186,14 @@ The README's steps work unchanged: `make install`, `make seed`,
   that climb and dated 1–2 hours early. Now, if most of a rise happens within
   3 minutes, it is a jump: its start is measured against the load just before
   it, and it is never joined to an earlier ramp. The spike test now passes at
-  every hour of the day, and the 15 simulator incidents score as before. The
-  trade-off: where two incidents overlap on one device, the earlier one can
-  now fall partly inside the later one's baseline. A UPS with a 3-hour ramp
-  and a spike 50 minutes into it flags 22 racks instead of 27.
+  every hour of the day, and the 15 simulator incidents score as before.
+- **A rack's normal range is learned from before the baseline hour.** When
+  two incidents overlap, the earlier one can be too small to be a step of its
+  own and fall inside the later one's baseline hour. Learning the normal
+  range up to the step counted that rise as normal, and its racks were
+  missed. Learning it only from before the baseline hour flags 425 more racks
+  across the saved analyses, 95% of them in a real incident, and finds every
+  rack in the 15 test incidents (3 were missed before).
 - **The summary reports kW, not percentages.** When other racks fall, the
   abnormal racks can be "121% of the increase", which reads as an error. kW for
   the abnormal racks plus kW for the rest always adds up and always reads

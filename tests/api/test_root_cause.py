@@ -228,6 +228,18 @@ def test_each_step_is_traced_to_the_tenant_and_row_that_caused_it(four_racks):
                         r"\+1\d\.\d kW at 22:00 \(Nimbus Systems, Hall B row AB\)", a.findings[0].detail)
 
 
+def test_a_rise_already_under_way_before_a_step_is_still_flagged(four_racks):
+    """A smaller rise just before a step is too small to be a step itself, so it
+    falls inside the step's baseline hour. It must not count as normal."""
+    contexts, loads = four_racks
+    loads[0, 1270:1310] += np.linspace(0, 6, 40)  # a Helix rack climbs, below the step size
+    loads[0, 1310:] += 6.0
+    loads[[2, 3], 1320:] += 6.0  # then Nimbus's racks jump
+    a = run(loads, contexts)
+    assert [s.onset for s in a.steps] == [START + timedelta(minutes=1320)]
+    assert {r.rack_name for r in a.racks if r.abnormal} == {"RACK-0001", "RACK-0003", "RACK-0004"}
+
+
 def test_rack_changes_add_up_to_the_device_change(four_racks):
     contexts, loads = four_racks
     loads[0, 1350:] += 6.0

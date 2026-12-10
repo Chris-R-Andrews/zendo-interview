@@ -309,7 +309,8 @@ def analyse(
 
     baseline_kw = loads_kw[:, periods.baseline_start:periods.baseline_end].mean(axis=1)
     current_kw = loads_kw[:, periods.current_start:].mean(axis=1)
-    normal_max_kw = _normal_max_per_rack(loads_kw[:, :periods.baseline_end])
+    # Learned from before the baseline hour, so a rise already under way in that hour isn't counted as normal.
+    normal_max_kw = _normal_max_per_rack(loads_kw[:, :periods.baseline_start])
     total_change_kw = float((current_kw - baseline_kw).sum())
 
     racks = _rack_changes(readings, contexts, baseline_kw, current_kw, normal_max_kw, total_change_kw)

@@ -139,6 +139,7 @@ def test_a_pdus_rise_is_traced_to_the_tenant_and_racks_that_caused_it(client, se
     assert a["by_downstream"][0]["key"] == "Hall A row AA"
     assert a["summary"].startswith("Load increased")
     assert "Helix AI" in a["summary"] and "Hall A row AA" in a["summary"]
+    assert a["findings"][-1]["value"] == "Helix AI"
     assert sum(r["change_kw"] for r in a["racks"]) == pytest.approx(a["change_kw"], abs=0.05)
 
 

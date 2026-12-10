@@ -166,6 +166,14 @@ export interface LoadStep {
   change_kw: number
 }
 
+/** One of the key results shown at the top of the analysis. */
+export interface Finding {
+  label: string
+  value: string
+  detail: string
+  alert: boolean
+}
+
 export interface RootCauseAnalysis {
   device_id: number
   name: string
@@ -186,6 +194,7 @@ export interface RootCauseAnalysis {
   abnormal_change_kw: number
   other_change_kw: number
   summary: string
+  findings: Finding[]
   downstream_kind: string | null
   by_tenant: GroupChange[]
   by_downstream: GroupChange[]

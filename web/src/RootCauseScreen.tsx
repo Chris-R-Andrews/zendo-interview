@@ -235,7 +235,7 @@ function AnalysisHeader({
           </nav>
         </div>
       </div>
-      <Findings analysis={analysis} live={live} />
+      <Findings findings={analysis.findings} />
       <p className="rca-summary">{analysis.summary}</p>
       {!hasRise(analysis) && lookback < LONGEST_LOOKBACK && (
         <p className="muted rca-hint">

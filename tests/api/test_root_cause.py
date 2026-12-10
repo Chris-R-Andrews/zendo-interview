@@ -189,6 +189,28 @@ def test_two_tenants_are_named(four_racks):
     assert "Helix AI and Nimbus Systems" in run(loads, contexts).summary
 
 
+def test_the_findings_and_the_summary_name_the_same_tenant_and_rows(four_racks):
+    contexts, loads = four_racks
+    loads[0, 1350:] += 9.0  # a Helix rack: most of the rise
+    loads[2, 1350:] += 1.5  # a Nimbus rack: above its normal range, but a small part
+    a = run(loads, contexts)
+    assert a.abnormal_rack_count == 2
+    whose = a.findings[-1]
+    assert (whose.label, whose.value) == ("Tenant and row", "Helix AI")
+    assert whose.detail == "Hall B row AA and Hall B row AB"
+    assert "Helix AI, Hall B row AA and Hall B row AB." in a.summary
+    assert "Nimbus" not in a.summary
+
+
+def test_findings_after_a_rise_say_when_how_much_which_racks_and_whose(four_racks):
+    contexts, loads = four_racks
+    loads[[2, 3], 1350:] += 6.0
+    a = run(loads, contexts)
+    assert [f.label for f in a.findings] == ["When", "Rise", "Cause", "Tenant and row"]
+    assert a.findings[0].value == "22:30 UTC"
+    assert a.findings[2].value == "2 racks above normal range" and a.findings[2].alert
+
+
 def test_rack_changes_add_up_to_the_device_change(four_racks):
     contexts, loads = four_racks
     loads[0, 1350:] += 6.0
@@ -220,6 +242,8 @@ def test_no_rise_explains_what_makes_up_the_load(four_racks):
     assert "Current load by tenant: Nimbus Systems 65%, Helix AI 35%." in a.summary
     assert "Largest row: Hall B row AB, 65% of the load." in a.summary
     assert "2 racks are above 80% of their own rating: RACK-0003 and RACK-0004." in a.summary
+    assert [f.label for f in a.findings] == ["Rise", "Load at 23:59 UTC", "Largest tenant", "Largest row"]
+    assert a.findings[3].detail == "65% of the load · 2 racks above 80% of rating" and a.findings[3].alert
 
 
 def test_every_group_carries_its_share_of_current_load(four_racks):

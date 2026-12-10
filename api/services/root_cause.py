@@ -23,6 +23,7 @@ import numpy as np
 from api.repositories.power_repository import ReadingColumns
 from api.repositories.rack_repository import RackContext
 from api.schemas import GroupChange, LoadStep, RackChange, RootCauseAnalysis
+from api.services.root_cause_findings import findings, summarise
 
 CURRENT_PERIOD_MINUTES = 10
 BASELINE_PERIOD_MINUTES = 60
@@ -346,7 +347,7 @@ def analyse(
         by_downstream=by_downstream,
         racks=racks,
     )
-    return analysis.model_copy(update={"summary": summarise(analysis)})
+    return analysis.model_copy(update={"summary": summarise(analysis), "findings": findings(analysis)})
 
 
 def _choose_periods(minutes: int, onsets: list[int], lookback_minutes: int) -> _Periods:
@@ -492,132 +493,3 @@ def _share_of_rise(part_kw: float, rise_kw: float) -> float | None:
 
 def _percent_of(load_kw: float, capacity_kw: float) -> float:
     return round(load_kw / capacity_kw * 100.0, 1) if capacity_kw else 0.0
-
-
-DOMINANT_TENANT_SHARE = 0.8
-MAX_NAMED = 2
-NOTABLE_OTHER_CHANGE_KW = 1.0
-HOT_RACK_PCT = 80.0
-
-
-def summarise(a: RootCauseAnalysis) -> str:
-    """A short plain-text summary of the analysis."""
-    if a.steps:
-        return " ".join(_rise_sentences(a))
-    return " ".join(_no_rise_sentences(a))
-
-
-def _rise_sentences(a: RootCauseAnalysis) -> list[str]:
-    sentences = [_when_and_how_much(a)]
-    abnormal = [rack for rack in a.racks if rack.abnormal]
-    if not abnormal:
-        sentences.append(
-            "No rack is outside its normal range: the increase is consistent with routine "
-            "variation across the racks beneath this device."
-        )
-        return sentences
-    sentences.append(_abnormal_racks_sentence(a, abnormal))
-    other_racks = len(a.racks) - len(abnormal)
-    if other_racks and abs(a.other_change_kw) >= NOTABLE_OTHER_CHANGE_KW:
-        subject = "The other rack" if other_racks == 1 else f"The other {other_racks} racks"
-        sentences.append(f"{subject} changed by {_signed_kw(a.other_change_kw)}.")
-    return sentences
-
-
-def _when_and_how_much(a: RootCauseAnalysis) -> str:
-    times = [f"{step.onset:%H:%M}" for step in a.steps]
-    if len(times) == 1:
-        when = f"from {times[0]} UTC"
-    else:
-        when = f"in {len(times)} steps, from {_join_with_and(times)} UTC"
-    return f"Load increased {_kw(a.change_kw)} ({a.baseline_pct:.0f}% → {a.current_pct:.0f}% of capacity) {when}."
-
-
-def _abnormal_racks_sentence(a: RootCauseAnalysis, abnormal: list[RackChange]) -> str:
-    tenants = sorted({rack.client_name or "Unassigned" for rack in abnormal})
-    where = [_dominant_tenant(abnormal) or _names_or_count(tenants, "tenants")]
-    if a.device_type in ("msb", "ups"):
-        pdus = sorted({rack.pdu_name or "unknown PDU" for rack in abnormal})
-        where.append(_names_or_count(pdus, "PDUs"))
-    rows = _rows_if_few(abnormal)
-    if rows:
-        where.append(rows)
-    if len(abnormal) == 1:
-        subject = "1 rack above its normal range accounts for"
-    else:
-        subject = f"{len(abnormal)} racks above their normal range account for"
-    return f"{subject} {_signed_kw(a.abnormal_change_kw)}: {', '.join(where)}."
-
-
-def _no_rise_sentences(a: RootCauseAnalysis) -> list[str]:
-    """When nothing went up, say what the current load is made of."""
-    sentences = [
-        f"No significant load increase in the last {a.lookback_hours:g} h.",
-        f"Load at {a.analysed_at:%H:%M} UTC: {_kw(a.current_kw)} ({a.current_pct:.0f}% of capacity).",
-    ]
-    if a.by_tenant:
-        shares = ", ".join(f"{group.key} {group.load_share_pct:.0f}%" for group in a.by_tenant)
-        sentences.append(f"Current load by tenant: {shares}.")
-    if a.downstream_kind and a.by_downstream:
-        largest = a.by_downstream[0]
-        sentences.append(f"Largest {a.downstream_kind}: {largest.key}, {largest.load_share_pct:.0f}% of the load.")
-    hot_racks = [rack for rack in a.racks if rack.current_pct_of_capacity > HOT_RACK_PCT]
-    if hot_racks:
-        sentences.append(_hot_racks_sentence(hot_racks))
-    return sentences
-
-
-def _hot_racks_sentence(hot_racks: list[RackChange]) -> str:
-    if len(hot_racks) == 1:
-        subject = f"1 rack is above {HOT_RACK_PCT:.0f}% of its own rating"
-    else:
-        subject = f"{len(hot_racks)} racks are above {HOT_RACK_PCT:.0f}% of their own rating"
-    if len(hot_racks) > MAX_NAMED:
-        return f"{subject}."
-    names = [rack.rack_name or f"rack {rack.rack_id}" for rack in hot_racks]
-    return f"{subject}: {_join_with_and(names)}."
-
-
-def _dominant_tenant(racks: list[RackChange]) -> str | None:
-    """The tenant responsible for at least 80% of the racks' change, if any."""
-    change_by_tenant: dict[str, float] = defaultdict(float)
-    for rack in racks:
-        change_by_tenant[rack.client_name or "Unassigned"] += rack.change_kw
-    total_kw = sum(change_by_tenant.values())
-    if total_kw <= 0:
-        return None
-    tenant, tenant_kw = max(change_by_tenant.items(), key=lambda item: item[1])
-    return tenant if tenant_kw / total_kw >= DOMINANT_TENANT_SHARE else None
-
-
-def _rows_if_few(racks: list[RackChange]) -> str | None:
-    """The rows the racks are in, such as "Hall B rows AU and AV". None if the
-    racks are in more than one hall or more than two rows."""
-    rows_by_suite: dict[str, set[str]] = defaultdict(set)
-    for rack in racks:
-        rows_by_suite[rack.suite_name].add(rack.row)
-    if len(rows_by_suite) != 1:
-        return None
-    (suite, rows), = rows_by_suite.items()
-    if len(rows) > MAX_NAMED:
-        return None
-    return f"{suite} {'row' if len(rows) == 1 else 'rows'} {_join_with_and(sorted(rows))}"
-
-
-def _names_or_count(names: list[str], plural: str) -> str:
-    return _join_with_and(names) if len(names) <= MAX_NAMED else f"{len(names)} {plural}"
-
-
-def _join_with_and(items: list[str]) -> str:
-    if len(items) == 1:
-        return items[0]
-    return f"{', '.join(items[:-1])} and {items[-1]}"
-
-
-def _kw(kw: float) -> str:
-    return f"{kw:,.1f} kW"
-
-
-def _signed_kw(kw: float) -> str:
-    sign = "+" if kw >= 0 else "−"
-    return f"{sign}{abs(kw):,.1f} kW"

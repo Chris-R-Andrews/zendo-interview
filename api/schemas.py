@@ -205,6 +205,15 @@ class LoadStep(BaseModel):
     change_kw: float
 
 
+class Finding(BaseModel):
+    """One of the key results shown at the top of the analysis, e.g.
+    label "When", value "19:45 UTC", detail "Baseline 18:45–19:45"."""
+    label: str
+    value: str
+    detail: str
+    alert: bool = False              # shown highlighted
+
+
 class RootCauseAnalysis(BaseModel):
     """Why a device's load is what it is: when it went up, and which racks,
     tenants and devices below it the increase came from. The rack changes add
@@ -228,6 +237,7 @@ class RootCauseAnalysis(BaseModel):
     abnormal_change_kw: float        # the change across racks beyond their normal range
     other_change_kw: float           # ...and across every other rack (routine variation)
     summary: str
+    findings: list[Finding] = []
     downstream_kind: str | None      # what by_downstream groups by: "UPS", "PDU" or "row"
     by_tenant: list[GroupChange]
     by_downstream: list[GroupChange]

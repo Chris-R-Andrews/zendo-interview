@@ -102,9 +102,10 @@ layering):
      rise" ranking mistakes for causes.
   4. **Grouping and summary.** Racks are grouped by tenant and by the next level
      down: UPS for the MSB, PDU for a UPS, row for a PDU. Each group carries its
-     share of the rise and its share of current load. The summary is built from
-     those groups: from the rise when there is one, otherwise from who holds
-     the load now.
+     share of the rise and its share of current load. The summary and the four
+     findings shown above it are built from those groups, in one place
+     (`root_cause_findings.py`): from the rise when there is one, otherwise
+     from who holds the load now.
 - `GET /api/devices/{id}/root-cause?at=&lookback_hours=` runs the analysis.
   `GET /api/datacenters/{id}/alerts` lists devices above 80% now or within the
   window.
@@ -129,7 +130,7 @@ both work):
   same component draws the compact map on the analysis screen.
 - The details panel's link into the analysis.
 
-**Tests:** the suite went from 71 to 117 tests, all passing:
+**Tests:** the suite went from 71 to 120 tests, all passing:
 - unit tests of the analysis on synthetic data
 - one test using the simulator's own load model with a single-tenant spike
 - API tests against a seeded database
@@ -199,7 +200,8 @@ The README's steps work unchanged: `make install`, `make seed`,
   layouts and combined two: labelled facts at the top, who and why on the
   left, where and when on the right. The floor map reuses the floor plan
   component instead of a new drawing, so the analysis no longer needs a trip to
-  another tab to see where the racks are.
+  another tab to see where the racks are. The facts at the top come from the
+  API, built by the same code as the summary, so the two can't disagree.
 - **Operational language.** Labels use the terms an operations team uses:
   root cause analysis, change point, baseline, normal range, above capacity.
   Nothing conversational.

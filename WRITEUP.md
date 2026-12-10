@@ -32,9 +32,13 @@ rating, or above capacity.
    - by how much it rose
    - how much of the rise comes from racks outside their own normal range, and
      whose racks they are
-   If nothing stands out, it says so. Either "No significant load increase",
-   or a rise in which no rack is outside its normal range, which is ordinary
-   variation spread across many racks.
+   If nothing stands out, it says so: either a rise in which no rack is outside
+   its normal range (ordinary variation spread across many racks), or "No
+   significant load increase". A device can be full without having risen, so
+   then the summary says what makes up its load now: each tenant's share, the
+   largest PDU, UPS or row, and any rack above 80% of its own rating. The
+   breakdowns switch to share of current load, and a link searches the last
+   24 h for an earlier rise.
 3. **Check it on the chart.** The chart shades the baseline hour and the current
    10 minutes, and marks each change point, the 80% line and capacity. Click any
    point on the chart to re-run the analysis at that moment, for example the
@@ -92,8 +96,10 @@ layering):
      from the simulator's daily cycles and hourly batch jobs, which a "largest
      rise" ranking mistakes for causes.
   4. **Grouping and summary.** Racks are grouped by tenant and by the next level
-     down: UPS for the MSB, PDU for a UPS, row for a PDU. The summary is built
-     from those groups.
+     down: UPS for the MSB, PDU for a UPS, row for a PDU. Each group carries its
+     share of the rise and its share of current load. The summary is built from
+     those groups: from the rise when there is one, otherwise from who holds
+     the load now.
 - `GET /api/devices/{id}/root-cause?at=&lookback_hours=` runs the analysis.
   `GET /api/datacenters/{id}/alerts` lists devices above 80% now or within the
   window.
@@ -117,7 +123,7 @@ both work):
 - The floor plan's analysis highlight and live warnings (`FloorPlan.tsx`).
 - The details panel's link into the analysis.
 
-**Tests:** the suite went from 71 to 110 tests, all passing:
+**Tests:** the suite went from 71 to 112 tests, all passing:
 - unit tests of the analysis on synthetic data
 - one test using the simulator's own load model with a single-tenant spike
 - API tests against a seeded database
@@ -190,6 +196,12 @@ The README's steps work unchanged: `make install`, `make seed`,
 
   After the fixes every case finds every spiked rack with no false positives,
   and a fresh spike is explained at the exact minute within 45 seconds.
+
+  The one gap left was a device that is full but did not rise in the lookback:
+  a spike 10 hours old left E-PDU-01 at 94% with only "no significant
+  increase". It now reports the load's make-up (Cirrus Cloud 46%, row AY, two
+  racks above 80% of their rating, which are the spiked racks), and the 24 h
+  link finds the rise at 10:44.
 - **Measured the slow queries, built only the cheap fixes.** I profiled every
   endpoint. Alerts (1.26 s) and the MSB chart (0.31 s) spend their time in
   SQLite summing 1.44 M readings. I designed and benchmarked a per-PDU,
@@ -214,38 +226,34 @@ The README's steps work unchanged: `make install`, `make seed`,
 
 ## What I'd do next
 
-1. **Explain a device that is full without a recent rise.** Load that crept up
-   over days, or has always been high, gets "no significant increase". The
-   screen should then show who is using the capacity now: each tenant's share
-   of current load.
-2. **Alert on racks over their own rating, and say which tenant caused each
+1. **Alert on racks over their own rating, and say which tenant caused each
    step.** A single rack at 112% of its rating is invisible at its PDU (2% of
    300 kW) and not in the alert list, although the floor plan shows it red. And
    when two tenants cause two steps, the summary names both but not which step
    was whose.
-3. **Compare tenants with their contracts.** `client_contracts` holds each
+2. **Compare tenants with their contracts.** `client_contracts` holds each
    tenant's contracted power per hall. "Nimbus Systems is 40 kW over its
    contracted 200 kW in Hall B" is a strong, actionable "why", and the data is
    already there.
-4. **Record what changed, not just when.** Bringing in change records
+3. **Record what changed, not just when.** Bringing in change records
    (deployments, moves, work orders) and showing them on the chart would turn
    "a rise at 22:23" into "the rise at 22:23 followed ticket X".
-5. **Analyse the MSB from its UPSs.** At the MSB the smallest detectable step
+4. **Analyse the MSB from its UPSs.** At the MSB the smallest detectable step
    (3% of capacity) is 360 kW, so a single-hall incident never registers there,
    and the analysis takes 1.3 s. Better: find the step in the MSB's total,
    attribute it to UPSs, then analyse only the UPS that rose.
-6. **Validate the thresholds on real telemetry.** They may need to be set per
+5. **Validate the thresholds on real telemetry.** They may need to be set per
    site. Pin down ramp onsets more precisely too: a ramp is reported a few
    minutes after it starts. Fitting a piecewise-linear model would locate the
    knee.
-7. **Prepare for scale.** At much larger sites or longer windows: the per-PDU
+6. **Prepare for scale.** At much larger sites or longer windows: the per-PDU
    roll-up I benchmarked (alerts 1.26 s → 0.17 s), maintained at ingest; coarser
    intervals for long windows; the before/after averages computed in SQL, and a
    time-series store (for example TimescaleDB continuous aggregates) in place
    of SQLite.
-8. **Frontend tests.** I checked the screens by hand in the browser; the repo
+7. **Frontend tests.** I checked the screens by hand in the browser; the repo
    has no frontend test setup yet.
-9. **Small polish:** the existing busway colour is close to the warning amber,
+8. **Small polish:** the existing busway colour is close to the warning amber,
    and times are UTC only.
 
 ## How I used AI tools

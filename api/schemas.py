@@ -195,7 +195,8 @@ class GroupChange(BaseModel):
     baseline_kw: float
     current_kw: float
     change_kw: float
-    share_pct: float | None
+    share_pct: float | None          # of the device's increase; None without one
+    load_share_pct: float            # of the device's current load
     rack_count: int
     abnormal_rack_count: int
 

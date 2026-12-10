@@ -136,7 +136,7 @@ def run(loads: np.ndarray, contexts: dict[int, RackContext], capacity: float = 3
         contexts,
         lookback_minutes=LOOKBACK,
         downstream_kind="row",
-        downstream_of=lambda c: f"{c.suite_name} {c.row}",
+        downstream_of=lambda c: f"{c.suite_name} row {c.row}",
     )
 
 
@@ -157,7 +157,7 @@ def test_a_rise_is_attributed_to_the_racks_that_rose(four_racks):
     assert {r.rack_name for r in a.racks if r.abnormal} == {"RACK-0003", "RACK-0004"}
     assert a.by_tenant[0].key == "Nimbus Systems"
     assert a.by_tenant[0].share_pct == pytest.approx(100, abs=3)
-    assert a.by_downstream[0].key == "Hall B AB"
+    assert a.by_downstream[0].key == "Hall B row AB"
     assert "Nimbus Systems" in a.summary and "Hall B row AB" in a.summary
 
 
@@ -202,6 +202,29 @@ def test_no_rise_says_so(four_racks):
     assert not any(r.abnormal for r in a.racks)
     assert all(g.share_pct is None for g in a.by_tenant)
     assert a.summary.startswith("No significant load increase in the last 6 h.")
+
+
+def test_no_rise_explains_what_makes_up_the_load(four_racks):
+    """A device can be full without having risen: then the useful answer is who
+    holds the load now, and whether any rack is near its own limit."""
+    contexts, loads = four_racks
+    loads[[2, 3], :] += 7.0  # Nimbus's racks have always run hotter: 15 of 17.7 kW
+    a = run(loads, contexts)
+    assert a.steps == []
+    assert [g.key for g in a.by_tenant] == ["Nimbus Systems", "Helix AI"]  # by current load
+    assert a.by_tenant[0].load_share_pct == pytest.approx(30 / 46 * 100, abs=1)
+    assert a.racks[0].current_kw >= a.racks[-1].current_kw
+    assert "Current load by tenant: Nimbus Systems 65%, Helix AI 35%." in a.summary
+    assert "Largest row: Hall B row AB, 65% of the load." in a.summary
+    assert "2 racks are above 80% of their own rating: RACK-0003 and RACK-0004." in a.summary
+
+
+def test_every_group_carries_its_share_of_current_load(four_racks):
+    contexts, loads = four_racks
+    loads[[2, 3], 1350:] += 6.0
+    a = run(loads, contexts)
+    assert sum(g.load_share_pct for g in a.by_tenant) == pytest.approx(100, abs=0.2)
+    assert a.by_tenant[0].key == "Nimbus Systems"  # with a rise, ordered by change
 
 
 def test_a_rack_repeating_its_usual_swing_is_not_abnormal(four_racks):

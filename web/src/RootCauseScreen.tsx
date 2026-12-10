@@ -219,6 +219,16 @@ function Analysis({
           </div>
         </div>
         <p className="rca-summary">{a.summary}</p>
+        {/* A device can be full because of a rise older than the window. */}
+        {a.steps.length === 0 && lookback < LOOKBACKS[LOOKBACKS.length - 1] && (
+          <p className="muted rca-hint">
+            Nothing rose in this window.{' '}
+            <button className="link-button" onClick={() => onChange({ lookback: LOOKBACKS[LOOKBACKS.length - 1] })}>
+              Search the last {LOOKBACKS[LOOKBACKS.length - 1]} h
+            </button>{' '}
+            for an earlier rise.
+          </p>
+        )}
         <KeyFigures analysis={a} live={!at} />
         <div className="rca-chart">
           <AnalysisChart analysis={a} onSelectTime={(time) => onChange({ at: toApiTime(time) })} />
@@ -230,10 +240,19 @@ function Analysis({
         </p>
       </div>
       <div className="rca-groups">
-        <Contribution title="Contribution by tenant" groups={a.by_tenant} hasRise={a.steps.length > 0} />
+        {/* With a rise: who it came from. Without one: who holds the load now. */}
+        <Contribution
+          title={a.steps.length > 0 ? 'Contribution by tenant' : 'Load by tenant'}
+          groups={a.by_tenant}
+          hasRise={a.steps.length > 0}
+        />
         {a.downstream_kind && (
           <Contribution
-            title={DOWNSTREAM_TITLES[a.downstream_kind] ?? `Contribution by ${a.downstream_kind}`}
+            title={
+              a.steps.length > 0
+                ? (DOWNSTREAM_TITLES[a.downstream_kind] ?? `Contribution by ${a.downstream_kind}`)
+                : `Load by ${a.downstream_kind}`
+            }
             groups={a.by_downstream}
             hasRise={a.steps.length > 0}
           />
@@ -287,13 +306,17 @@ function KeyFigures({ analysis: a, live }: { analysis: RootCauseAnalysis; live: 
 }
 
 /** Horizontal bars of each group's change, scaled to the largest. */
+/** A breakdown by tenant or downstream group: each group's change from
+ * baseline when the device rose, or its share of the current load when it
+ * didn't. */
 function Contribution({ title, groups, hasRise }: { title: string; groups: GroupChange[]; hasRise: boolean }) {
-  const largest = Math.max(...groups.map((g) => Math.abs(g.change_kw)), 0.001)
+  const size = (g: GroupChange) => (hasRise ? Math.abs(g.change_kw) : g.current_kw)
+  const largest = Math.max(...groups.map(size), 0.001)
   return (
     <div className="panel">
       <div className="panel-header">
         <h3>{title}</h3>
-        <span className="muted">Change from baseline</span>
+        <span className="muted">{hasRise ? 'Change from baseline' : 'Share of current load'}</span>
       </div>
       <table className="contribution">
         <tbody>
@@ -310,12 +333,14 @@ function Contribution({ title, groups, hasRise }: { title: string; groups: Group
               </th>
               <td className="bar-cell">
                 <div
-                  className={`bar${group.change_kw < 0 ? ' negative' : ''}${group.abnormal_rack_count > 0 ? ' abnormal' : ''}`}
-                  style={{ width: `${(Math.abs(group.change_kw) / largest) * 100}%` }}
+                  className={`bar${hasRise && group.change_kw < 0 ? ' negative' : ''}${group.abnormal_rack_count > 0 ? ' abnormal' : ''}`}
+                  style={{ width: `${(size(group) / largest) * 100}%` }}
                 />
               </td>
-              <td className="num">{fmtDeltaKw(group.change_kw)}</td>
-              <td className="num muted">{fmtShare(group.share_pct, group.change_kw, hasRise)}</td>
+              <td className="num">{hasRise ? fmtDeltaKw(group.change_kw) : fmtKw(group.current_kw)}</td>
+              <td className="num muted">
+                {hasRise ? fmtShare(group.share_pct, group.change_kw, hasRise) : fmtPct(group.load_share_pct)}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -329,13 +354,15 @@ const DEFAULT_RACK_ROWS = 10
 function RackTable({ analysis: a, floorHref }: { analysis: RootCauseAnalysis; floorHref: string }) {
   const [showAll, setShowAll] = useState(false)
   const abnormal = a.racks.filter((r) => r.abnormal)
-  // By default: every rack above its normal range, or else the largest changes.
+  const hasRise = a.steps.length > 0
+  // By default: every rack above its normal range, or else the top of the list:
+  // the largest changes after a rise, the largest loads without one.
   const shown = showAll ? a.racks : abnormal.length > 0 ? abnormal : a.racks.slice(0, DEFAULT_RACK_ROWS)
   return (
     <div className="panel">
       <div className="panel-header">
         <div className="sheet-title">
-          <h3>Contributing racks</h3>
+          <h3>{hasRise ? 'Contributing racks' : 'Racks by current load'}</h3>
           {abnormal.length > 0 && (
             <a className="analysis-link" href={floorHref}>
               Show on floor plan →
@@ -344,10 +371,12 @@ function RackTable({ analysis: a, floorHref }: { analysis: RootCauseAnalysis; fl
         </div>
         <span className="muted">
           {showAll
-            ? `All ${a.racks.length} racks, largest change first`
+            ? `All ${a.racks.length} racks, largest ${hasRise ? 'change' : 'load'} first`
             : abnormal.length > 0
               ? `${abnormal.length} of ${a.racks.length} racks above their normal range`
-              : `Largest ${shown.length} changes of ${a.racks.length} racks; none above their normal range`}
+              : hasRise
+                ? `Largest ${shown.length} changes of ${a.racks.length} racks; none above their normal range`
+                : `Largest ${shown.length} loads of ${a.racks.length} racks`}
           {a.racks.length > shown.length || showAll ? (
             <button className="link-button" onClick={() => setShowAll(!showAll)}>
               {showAll ? 'Show fewer' : `Show all ${a.racks.length}`}

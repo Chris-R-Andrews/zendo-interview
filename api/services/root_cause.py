@@ -267,12 +267,15 @@ def analyse(
                 abnormal=abnormal,
             )
         )
-    racks.sort(key=lambda r: r.change_kw, reverse=True)
+    # With a rise, what changed most comes first; without one, what holds the
+    # most load: a device can be full without anything having changed.
+    order = (lambda r: r.change_kw) if step_onsets else (lambda r: r.current_kw)
+    racks.sort(key=order, reverse=True)
 
     contexts_by_rack = {c.rack_id: c for c in contexts.values()}
-    by_tenant = _group(racks, lambda r: r.client_name or "Unassigned", total_change)
+    by_tenant = _group(racks, lambda r: r.client_name or "Unassigned", total_change, order)
     by_downstream = (
-        _group(racks, lambda r: downstream_of(contexts_by_rack[r.rack_id]) or "Unknown", total_change)
+        _group(racks, lambda r: downstream_of(contexts_by_rack[r.rack_id]) or "Unknown", total_change, order)
         if downstream_kind else []
     )
     abnormal_change = sum(r.change_kw for r in racks if r.abnormal)
@@ -332,10 +335,16 @@ def _share(part: float, whole: float) -> float | None:
     return round(part / whole * 100.0, 1)
 
 
-def _group(racks: list[RackChange], key: Callable[[RackChange], str], total_change: float) -> list[GroupChange]:
+def _group(
+    racks: list[RackChange],
+    key: Callable[[RackChange], str],
+    total_change: float,
+    order: Callable[[GroupChange], float],
+) -> list[GroupChange]:
     groups: dict[str, list[RackChange]] = defaultdict(list)
     for rack in racks:
         groups[key(rack)].append(rack)
+    total_load = sum(r.current_kw for r in racks)
     summaries = [
         GroupChange(
             key=name,
@@ -343,12 +352,13 @@ def _group(racks: list[RackChange], key: Callable[[RackChange], str], total_chan
             current_kw=round(sum(r.current_kw for r in members), 3),
             change_kw=round(sum(r.change_kw for r in members), 3),
             share_pct=_share(sum(r.change_kw for r in members), total_change),
+            load_share_pct=round(sum(r.current_kw for r in members) / total_load * 100.0, 1) if total_load > 0 else 0.0,
             rack_count=len(members),
             abnormal_rack_count=sum(r.abnormal for r in members),
         )
         for name, members in groups.items()
     ]
-    return sorted(summaries, key=lambda g: g.change_kw, reverse=True)
+    return sorted(summaries, key=order, reverse=True)
 
 
 # ── The summary statement ─────────────────────────────────────────────────────
@@ -356,16 +366,18 @@ def _group(racks: list[RackChange], key: Callable[[RackChange], str], total_chan
 DOMINANT_SHARE = 0.8  # a tenant is named when it holds this much of the abnormal racks' change
 MAX_NAMED = 2         # name up to this many PDUs or rows; count beyond it
 NOTABLE_OTHER_KW = 1.0  # mention the other racks' change from this size
+HOT_RACK_PCT = 80.0     # without a rise, name racks above this share of their own rating
 
 
 def summarise(a: RootCauseAnalysis) -> str:
     """Two or three sentences in operational language: what changed and when,
     which racks it is attributable to, and what the remaining racks did."""
     if not a.steps:
-        return (
-            f"No significant load increase in the last {a.lookback_hours:g} h. "
-            f"Load at {a.analysed_at:%H:%M} UTC: {_kw(a.current_kw)} ({a.current_pct:.0f}% of capacity)."
-        )
+        return " ".join([
+            f"No significant load increase in the last {a.lookback_hours:g} h.",
+            f"Load at {a.analysed_at:%H:%M} UTC: {_kw(a.current_kw)} ({a.current_pct:.0f}% of capacity).",
+            *_composition(a),
+        ])
     times = [f"{s.onset:%H:%M}" for s in a.steps]
     when = f"from {times[0]} UTC" if len(times) == 1 else f"in {len(times)} steps, from {_and(times)} UTC"
     sentences = [
@@ -395,6 +407,26 @@ def summarise(a: RootCauseAnalysis) -> str:
         other = "The other rack" if others == 1 else f"The other {others} racks"
         sentences.append(f"{other} changed by {_signed_kw(a.other_change_kw)}.")
     return " ".join(sentences)
+
+
+def _composition(a: RootCauseAnalysis) -> list[str]:
+    """Without a rise, what the load is made of: its share by tenant, the largest
+    downstream group, and racks close to their own rating."""
+    sentences = []
+    if a.by_tenant:
+        shares = ", ".join(f"{g.key} {g.load_share_pct:.0f}%" for g in a.by_tenant)
+        sentences.append(f"Current load by tenant: {shares}.")
+    if a.downstream_kind and a.by_downstream:
+        largest = a.by_downstream[0]
+        sentences.append(f"Largest {a.downstream_kind}: {largest.key}, {largest.load_share_pct:.0f}% of the load.")
+    hot = [r for r in a.racks if r.current_pct_of_capacity > HOT_RACK_PCT]
+    if hot:
+        names = _named_or_counted([r.rack_name or f"rack {r.rack_id}" for r in hot], "racks")
+        subject = "1 rack is above 80% of its own rating" if len(hot) == 1 else (
+            f"{len(hot)} racks are above 80% of their own rating"
+        )
+        sentences.append(f"{subject}: {names}." if len(hot) <= MAX_NAMED else f"{subject}.")
+    return sentences
 
 
 def _dominant(racks: list[RackChange]) -> str | None:

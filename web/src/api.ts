@@ -155,7 +155,8 @@ export interface GroupChange {
   baseline_kw: number
   current_kw: number
   change_kw: number
-  share_pct: number | null
+  share_pct: number | null // of the device's increase; null without one
+  load_share_pct: number // of the device's current load
   rack_count: number
   abnormal_rack_count: number
 }

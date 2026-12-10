@@ -64,7 +64,7 @@ class RootCauseService:
         if device_type == "ups":
             return "PDU", lambda c: c.pdu_name
         if device_type == "pdu":
-            return "row", lambda c: f"{c.suite_name} {c.row}"
+            return "row", lambda c: f"{c.suite_name} row {c.row}"
         return None, lambda c: None
 
     def alerts(

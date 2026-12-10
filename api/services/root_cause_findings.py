@@ -7,7 +7,7 @@ from collections import defaultdict
 
 from api.schemas import Finding, LoadStep, RackChange, RootCauseAnalysis, StepGroupChange
 
-DOMINANT_TENANT_SHARE = 0.8
+MAIN_CONTRIBUTORS_SHARE = 0.8
 MAX_NAMED = 2
 NOTABLE_OTHER_CHANGE_KW = 1.0
 
@@ -176,60 +176,53 @@ def _largest_place_and_hot_racks(a: RootCauseAnalysis) -> Finding:
 def _whose_step(step: LoadStep, downstream_kind: str | None) -> str:
     """The tenants and places behind one step, in brackets, e.g.
     " (Helix AI, D-PDU-07)". Empty if nothing rose."""
-    named = [_main_contributors(step.by_tenant, "tenants")]
+    tenants = _main_contributors(_change_by_key(step.by_tenant), "tenants")
+    places = None
     if downstream_kind:
-        named.append(_main_contributors(step.by_downstream, f"{downstream_kind}s"))
-    named = [names for names in named if names]
+        places = _main_contributors(_change_by_key(step.by_downstream), f"{downstream_kind}s")
+    named = [names for names in (tenants, places) if names]
     return f" ({', '.join(named)})" if named else ""
 
 
-def _main_contributors(changes: list[StepGroupChange], plural: str) -> str | None:
-    """The fewest groups that together make up 80% of a step's rise, e.g.
-    "Helix AI" or "3 tenants". None if nothing rose."""
-    rises = [change for change in changes if change.change_kw > 0]
-    total_rise_kw = sum(change.change_kw for change in rises)
+def _responsible_tenants(a: RootCauseAnalysis) -> str:
+    """The tenants behind the abnormal racks' change."""
+    change_by_tenant: dict[str, float] = defaultdict(float)
+    for rack in _abnormal_racks(a):
+        change_by_tenant[rack.client_name or "Unassigned"] += rack.change_kw
+    return _main_contributors(change_by_tenant, "tenants") or "—"
+
+
+def _responsible_places(a: RootCauseAnalysis) -> str | None:
+    """The devices or rows below this device behind the abnormal racks' change.
+    None if this device has nothing below it to group by."""
+    if not a.downstream_kind:
+        return None
+    change_by_place = {group.key: group.change_kw for group in a.by_downstream if group.abnormal_rack_count > 0}
+    return _main_contributors(change_by_place, f"{a.downstream_kind}s") or "—"
+
+
+def _main_contributors(change_by_name: dict[str, float], plural: str) -> str | None:
+    """The fewest names that together make up 80% of a rise, largest first,
+    e.g. "Helix AI", "Helix AI and Nimbus Systems" or "3 tenants". None if
+    nothing rose."""
+    rises = sorted(
+        ((name, kw) for name, kw in change_by_name.items() if kw > 0), key=lambda item: item[1], reverse=True
+    )
+    total_rise_kw = sum(kw for _, kw in rises)
     if total_rise_kw <= 0:
         return None
     named = []
     covered_kw = 0.0
-    for change in rises:
-        named.append(change.key)
-        covered_kw += change.change_kw
-        if covered_kw >= DOMINANT_TENANT_SHARE * total_rise_kw:
+    for name, kw in rises:
+        named.append(name)
+        covered_kw += kw
+        if covered_kw >= MAIN_CONTRIBUTORS_SHARE * total_rise_kw:
             break
     return _names_or_count(named, plural)
 
 
-def _responsible_tenants(a: RootCauseAnalysis) -> str:
-    """The tenant behind most of the abnormal racks' change, or else every
-    tenant with an abnormal rack (or how many there are, if more than two)."""
-    abnormal = _abnormal_racks(a)
-    dominant = _dominant_tenant(abnormal)
-    if dominant:
-        return dominant
-    tenants = sorted({_tenant_of(rack) for rack in abnormal})
-    return _names_or_count(tenants, "tenants")
-
-
-def _responsible_places(a: RootCauseAnalysis) -> str | None:
-    """The devices or rows below this device that have abnormal racks. None if
-    this device has nothing below it to group by."""
-    if not a.downstream_kind:
-        return None
-    places = [group.key for group in a.by_downstream if group.abnormal_rack_count > 0]
-    return _names_or_count(places, f"{a.downstream_kind}s")
-
-
-def _dominant_tenant(racks: list[RackChange]) -> str | None:
-    """The tenant responsible for at least 80% of the racks' change, if any."""
-    change_by_tenant: dict[str, float] = defaultdict(float)
-    for rack in racks:
-        change_by_tenant[_tenant_of(rack)] += rack.change_kw
-    total_kw = sum(change_by_tenant.values())
-    if total_kw <= 0:
-        return None
-    tenant, tenant_kw = max(change_by_tenant.items(), key=lambda item: item[1])
-    return tenant if tenant_kw / total_kw >= DOMINANT_TENANT_SHARE else None
+def _change_by_key(changes: list[StepGroupChange]) -> dict[str, float]:
+    return {change.key: change.change_kw for change in changes}
 
 
 def _abnormal_racks(a: RootCauseAnalysis) -> list[RackChange]:
@@ -238,10 +231,6 @@ def _abnormal_racks(a: RootCauseAnalysis) -> list[RackChange]:
 
 def _hot_racks(a: RootCauseAnalysis) -> list[RackChange]:
     return [rack for rack in a.racks if rack.hot]
-
-
-def _tenant_of(rack: RackChange) -> str:
-    return rack.client_name or "Unassigned"
 
 
 def _names_or_count(names: list[str], plural: str) -> str:

@@ -187,10 +187,11 @@ def test_one_abnormal_rack_reads_in_the_singular(four_racks):
 def test_two_tenants_are_named(four_racks):
     contexts, loads = four_racks
     loads[[0, 2], 1350:] += 6.0  # one Helix rack, one Nimbus rack
-    assert "Helix AI and Nimbus Systems" in run(loads, contexts).summary
+    summary = run(loads, contexts).summary
+    assert "Helix AI" in summary and "Nimbus Systems" in summary
 
 
-def test_the_findings_and_the_summary_name_the_same_tenant_and_rows(four_racks):
+def test_only_the_tenants_and_rows_behind_most_of_the_rise_are_named(four_racks):
     contexts, loads = four_racks
     loads[0, 1350:] += 9.0  # a Helix rack: most of the rise
     loads[2, 1350:] += 1.5  # a Nimbus rack: above its normal range, but a small part
@@ -198,9 +199,9 @@ def test_the_findings_and_the_summary_name_the_same_tenant_and_rows(four_racks):
     assert a.abnormal_rack_count == 2
     whose = a.findings[-1]
     assert (whose.label, whose.value) == ("Tenant and row", "Helix AI")
-    assert whose.detail == "Hall B row AA and Hall B row AB"
-    assert "Helix AI, Hall B row AA and Hall B row AB." in a.summary
-    assert "Nimbus" not in a.summary
+    assert whose.detail == "Hall B row AA"
+    assert "Helix AI, Hall B row AA." in a.summary
+    assert "Nimbus" not in a.summary and "row AB" not in a.summary
 
 
 def test_findings_after_a_rise_say_when_how_much_which_racks_and_whose(four_racks):

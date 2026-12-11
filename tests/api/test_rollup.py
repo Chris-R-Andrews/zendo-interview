@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from api.services.rollup_service import RollupService
 from db.models import (
     Datacenter,
     Owner,
@@ -127,3 +128,38 @@ def test_live_load_rolls_up_each_rack_pdus_latest_recent_sample(client, tree, se
     assert (pdu["load_kw"], pdu["utilization_pct"], pdu["reporting_devices"]) == (8.0, 40.0, 2)
     assert client.get(f"/api/devices/{PDU_B}/live").json()["load_kw"] is None
     assert client.get("/api/devices/999/live").status_code == 404
+
+
+def test_live_loads_give_every_reporting_device_its_share_of_capacity(client, tree, session_factory):
+    now = utcnow()
+    with session_factory() as session:
+        session.add_all(
+            [
+                PowerSample(device_id=1, timestamp=now - timedelta(seconds=5), watts=9_000),
+                PowerSample(device_id=2, timestamp=now - timedelta(seconds=5), watts=8_000),
+                # Too old to count as live: rack 3 and PDU-B are left out.
+                PowerSample(device_id=3, timestamp=now - timedelta(minutes=5), watts=1_000),
+            ]
+        )
+        session.commit()
+
+    loads = {d["device_id"]: d for d in client.get("/api/datacenters/1/live-loads").json()}
+    assert set(loads) == {1, 2, PDU_A, MSB}
+    assert loads[1]["utilization_pct"] == 90.0
+    assert (loads[PDU_A]["load_kw"], loads[PDU_A]["utilization_pct"]) == (17.0, 85.0)
+    assert loads[MSB]["utilization_pct"] == 17.0
+
+
+def test_minute_loads_roll_every_upstream_device_up_over_the_window(tree, base, session_factory):
+    with session_factory() as session:
+        loads = RollupService(session).minute_loads(1, base - timedelta(minutes=1), base + timedelta(minutes=5))
+
+    assert loads is not None and loads.start == base  # the reading two days earlier is outside it
+    assert list(loads.kw[PDU_A]) == [9.0, 11.0, 17.0]
+    assert list(loads.kw[MSB]) == [10.0, 12.0, 18.0]
+    assert set(loads.kw) == {MSB, PDU_A, PDU_B}  # rack PDUs are not rolled up
+
+
+def test_minute_loads_are_none_without_readings(tree, base, session_factory):
+    with session_factory() as session:
+        assert RollupService(session).minute_loads(1, base + timedelta(hours=1), base + timedelta(hours=2)) is None

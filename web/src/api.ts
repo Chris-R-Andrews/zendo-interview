@@ -110,6 +110,108 @@ export interface DeviceSeries {
   points: SeriesPoint[]
 }
 
+/** A device's current load and its percentage of capacity. */
+export interface DeviceLoadNow {
+  device_id: number
+  load_kw: number
+  utilization_pct: number
+}
+
+export interface DeviceAlert {
+  device_id: number
+  name: string
+  device_type: 'msb' | 'ups' | 'pdu'
+  suite_id: number | null
+  capacity_limit_kw: number
+  current_kw: number | null
+  current_pct: number | null
+  peak_kw: number
+  peak_pct: number
+  peak_at: string
+  minutes_over: number
+  over_now: boolean
+}
+
+export interface RackChange {
+  rack_id: number
+  rack_name: string | null
+  client_name: string | null
+  suite_name: string
+  row: string
+  position: number
+  pdu_name: string | null
+  capacity_kw: number
+  baseline_kw: number
+  current_kw: number
+  change_kw: number
+  share_pct: number | null
+  current_pct_of_capacity: number
+  normal_max_kw: number | null
+  abnormal: boolean
+  hot: boolean // above hot_rack_pct of its own rating
+}
+
+export interface GroupChange {
+  key: string
+  baseline_kw: number
+  current_kw: number
+  change_kw: number
+  share_pct: number | null // of the device's increase; null without one
+  load_share_pct: number // of the device's current load
+  rack_count: number
+  abnormal_rack_count: number
+}
+
+export interface StepGroupChange {
+  key: string
+  change_kw: number
+}
+
+export interface LoadStep {
+  onset: string
+  change_kw: number
+  by_tenant: StepGroupChange[] // largest rise first
+  by_downstream: StepGroupChange[]
+}
+
+/** One of the key results shown at the top of the analysis. */
+export interface Finding {
+  label: string
+  value: string
+  detail: string
+  alert: boolean
+}
+
+export interface RootCauseAnalysis {
+  device_id: number
+  name: string
+  device_type: string
+  capacity_limit_kw: number
+  analysed_at: string
+  lookback_hours: number
+  steps: LoadStep[]
+  baseline_start: string
+  baseline_end: string
+  current_start: string
+  baseline_kw: number
+  current_kw: number
+  change_kw: number
+  baseline_pct: number
+  current_pct: number
+  abnormal_rack_count: number
+  hot_rack_pct: number
+  racks_not_reporting: number // no reading in the last 10 minutes; their last reading is used
+  missing_reading_pct: number // of rack-minutes in the lookback; gaps use each rack's last reading
+  abnormal_change_kw: number
+  other_change_kw: number
+  summary: string
+  findings: Finding[]
+  downstream_kind: string | null
+  by_tenant: GroupChange[]
+  by_downstream: GroupChange[]
+  racks: RackChange[]
+}
+
 async function get<T>(path: string): Promise<T> {
   const response = await fetch(path)
   if (!response.ok) throw new Error(`${response.status} ${response.statusText}: ${path}`)
@@ -125,4 +227,11 @@ export const api = {
   live: (deviceId: number) => get<DeviceLive>(`/api/devices/${deviceId}/live`),
   powerTree: (datacenterId: number) =>
     get<PowerNode[]>(`/api/datacenters/${datacenterId}/power-tree`),
+  liveLoads: (datacenterId: number) => get<DeviceLoadNow[]>(`/api/datacenters/${datacenterId}/live-loads`),
+  alerts: (datacenterId: number) => get<DeviceAlert[]>(`/api/datacenters/${datacenterId}/alerts`),
+  rootCause: (deviceId: number, lookbackHours: number, at: string | null) =>
+    get<RootCauseAnalysis>(
+      `/api/devices/${deviceId}/root-cause?lookback_hours=${lookbackHours}` +
+        (at ? `&at=${encodeURIComponent(at)}` : ''),
+    ),
 }

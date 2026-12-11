@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { DeviceChart } from './DeviceChart'
 import { LiveLoad } from './LiveLoad'
+import { analysisHref } from './links'
 
 const DEFAULT_HEIGHT = 380
 const MIN_HEIGHT = 220
@@ -14,13 +15,15 @@ interface Props {
   /** The device whose load is charted: for a rack, the rack PDU in its space. */
   deviceId: number
   onClose: () => void
+  /** Show a link to the device's root cause analysis. */
+  analysable?: boolean
   /** The selection's metadata, as a <dl>. */
   children: ReactNode
 }
 
 /** A sheet pinned to the bottom of the screen, over the page, for a selected rack
  * or device: its metadata beside its load over time. Drag its top edge to resize. */
-export function DetailsPanel({ title, deviceId, onClose, children }: Props) {
+export function DetailsPanel({ title, deviceId, onClose, analysable = false, children }: Props) {
   const [height, setHeight] = useState(lastHeight)
   const drag = useRef<{ y: number; height: number } | null>(null)
 
@@ -50,7 +53,14 @@ export function DetailsPanel({ title, deviceId, onClose, children }: Props) {
         />
         <div className="sheet-content">
           <div className="panel-header">
-            <h2>{title}</h2>
+            <div className="sheet-title">
+              <h2>{title}</h2>
+              {analysable && (
+                <a className="analysis-link" href={analysisHref(deviceId)}>
+                  Root cause analysis →
+                </a>
+              )}
+            </div>
             <button className="close" aria-label="Close details" onClick={onClose}>
               ×
             </button>

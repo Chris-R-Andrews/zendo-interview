@@ -11,10 +11,11 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+import numpy as np
 from sqlalchemy.orm import Session
 
 from api.repositories.power_repository import PowerRepository
-from api.schemas import DeviceLive, DeviceSeries, DeviceUtilization, SeriesPoint
+from api.schemas import DeviceLive, DeviceLoadNow, DeviceSeries, DeviceUtilization, SeriesPoint
 from db.models import PowerDevice
 from lib.clock import utcnow
 
@@ -93,6 +94,17 @@ class RollupService:
             roll_up(device.id)
         return kw
 
+    def live_utilization(self, datacenter_id: int, *, now: datetime | None = None) -> list[DeviceLoadNow]:
+        """The current load of every device, and its percentage of capacity."""
+        capacity_kw = {d.id: d.capacity_limit_kw for d in self.repo.devices_for_datacenter(datacenter_id)}
+        loads = []
+        for device_id, load_kw in self.live_loads(datacenter_id, now=now).items():
+            if not capacity_kw.get(device_id):
+                continue
+            utilization_pct = round(load_kw / capacity_kw[device_id] * 100.0, 2)
+            loads.append(DeviceLoadNow(device_id=device_id, load_kw=round(load_kw, 3), utilization_pct=utilization_pct))
+        return loads
+
     def datacenter_utilization(self, datacenter_id: int) -> list[DeviceUtilization]:
         """Peak/mean load and time over 80% of capacity for every device in the
         datacenter across its whole reading history, most utilized first."""
@@ -118,7 +130,7 @@ class RollupService:
         return summaries
 
     def _rolled_up_by_minute(
-        self, tree: _Tree, device_ids: list[int]
+        self, tree: PowerTree, device_ids: list[int]
     ) -> dict[int, dict[datetime, float]]:
         """Per-minute watts for every device above the rack PDUs. Only devices that
         feed rack PDUs directly are queried; anything higher sums its children."""
@@ -143,17 +155,52 @@ class RollupService:
                 roll_up(device_id)
         return series
 
-    def _tree(self, datacenter_id: int, devices: list[PowerDevice]) -> _Tree:
+    def minute_loads(self, datacenter_id: int, start: datetime, end: datetime) -> MinuteLoads | None:
+        """The load in kW of every PDU, UPS and MSB for each minute between
+        ``start`` and ``end``. PDUs are read from the database; each UPS and the
+        MSB is the sum of the devices it feeds. None if there are no readings."""
+        rows = self.repo.load_by_minute_per_feeder(datacenter_id, start, end)
+        if not rows:
+            return None
+        feeder_loads = _feeder_minute_loads(rows)
+        tree = self.tree(datacenter_id)
+        kw_by_device: dict[int, np.ndarray] = {}
+        for device in self.repo.devices_for_datacenter(datacenter_id):
+            if device.id not in tree.rack_pdu_ids:
+                _roll_up_minutes(device.id, tree, feeder_loads, kw_by_device)
+        return MinuteLoads(feeder_loads.start, kw_by_device)
+
+    def tree(self, datacenter_id: int) -> PowerTree:
+        """Which device feeds which, and which devices are rack PDUs."""
+        return self._tree(datacenter_id, self.repo.devices_for_datacenter(datacenter_id))
+
+    def _tree(self, datacenter_id: int, devices: list[PowerDevice]) -> PowerTree:
         children: dict[int, list[int]] = defaultdict(list)
         for conn in self.repo.connections_for_datacenter(datacenter_id):
             children[conn.source_id].append(conn.target_id)
-        return _Tree(children, {d.id for d in devices if d.device_type == "rack_pdu"})
+        return PowerTree(children, {d.id for d in devices if d.device_type == "rack_pdu"})
 
 
 @dataclass(frozen=True)
-class _Tree:
+class MinuteLoads:
+    """Load per minute for each device: ``kw[device_id][i]`` is the load in kW
+    at ``start`` plus ``i`` minutes."""
+    start: datetime
+    kw: dict[int, np.ndarray]
+
+
+@dataclass(frozen=True)
+class PowerTree:
+    """Which device feeds which in a datacenter, and which devices are rack PDUs."""
     children: dict[int, list[int]]
     rack_pdu_ids: set[int]
+
+    def parent_of(self) -> dict[int, int]:
+        parent_by_child = {}
+        for parent_id, child_ids in self.children.items():
+            for child_id in child_ids:
+                parent_by_child[child_id] = parent_id
+        return parent_by_child
 
     def leaves_under(self, device_id: int) -> set[int]:
         """The rack PDUs at or beneath ``device_id``."""
@@ -165,6 +212,41 @@ class _Tree:
                 leaves.add(node)
             stack.extend(self.children.get(node, []))
         return leaves
+
+
+def _feeder_minute_loads(rows: list[tuple[int, datetime, float]]) -> MinuteLoads:
+    """Turn (pdu_id, timestamp, watts) rows into one kW array per PDU, with an
+    entry for every minute. Minutes with no reading are zero."""
+    first = min(timestamp for _, timestamp, _ in rows)
+    last = max(timestamp for _, timestamp, _ in rows)
+    minutes = _minutes_between(first, last) + 1
+    kw_by_feeder: dict[int, np.ndarray] = {}
+    for feeder_id, timestamp, watts in rows:
+        if feeder_id not in kw_by_feeder:
+            kw_by_feeder[feeder_id] = np.zeros(minutes)
+        kw_by_feeder[feeder_id][_minutes_between(first, timestamp)] = watts / 1000.0
+    return MinuteLoads(first, kw_by_feeder)
+
+
+def _roll_up_minutes(
+    device_id: int, tree: PowerTree, feeder_loads: MinuteLoads, kw_by_device: dict[int, np.ndarray]
+) -> np.ndarray:
+    """Work out a device's load per minute by adding up the devices it feeds,
+    and store it in ``kw_by_device``. Works down the tree first, so each device
+    below is added up once."""
+    if device_id in kw_by_device:
+        return kw_by_device[device_id]
+    minutes = len(next(iter(feeder_loads.kw.values())))
+    total_kw = feeder_loads.kw[device_id].copy() if device_id in feeder_loads.kw else np.zeros(minutes)
+    for child_id in tree.children.get(device_id, []):
+        if child_id not in tree.rack_pdu_ids:
+            total_kw += _roll_up_minutes(child_id, tree, feeder_loads, kw_by_device)
+    kw_by_device[device_id] = total_kw
+    return total_kw
+
+
+def _minutes_between(start: datetime, end: datetime) -> int:
+    return int((end - start).total_seconds() // 60)
 
 
 def _bucket(minutes: list[tuple[datetime, float]], bucket_minutes: int) -> list[SeriesPoint]:

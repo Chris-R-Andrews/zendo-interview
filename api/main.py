@@ -10,13 +10,14 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 
-from api.routers import client, rack, rollup, suite
+from api.routers import client, rack, rollup, root_cause, suite
 
 app = FastAPI(title="dc-interview", version="0.1.0")
 app.include_router(rollup.router)
 app.include_router(client.router)
 app.include_router(suite.router)
 app.include_router(rack.router)
+app.include_router(root_cause.router)
 
 
 @app.get("/health")
